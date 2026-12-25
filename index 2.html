@@ -1,0 +1,1327 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Dunewake</title>
+<meta name="claude:search" content="An endless sandboarding game for phones. Tap to jump, hold in the air to backflip, swipe down to glide over canyons, and grind strings of flags for combos while the sky moves from golden hour to sunset, starry night and misty dawn. Side-scrolling runner with a calm Zen Mode, silhouette art and generated sound.">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Dunewake">
+<meta name="theme-color" content="#2f6f86">
+<style>
+*{box-sizing:border-box;margin:0;-webkit-tap-highlight-color:transparent}
+html,body{position:fixed;inset:0;width:100%;height:100%;overflow:hidden;overscroll-behavior:none;background:#2f6f86;
+  touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none}
+body{color:#fff;font:500 16px/1.4 "Avenir Next",Avenir,"Century Gothic",Futura,"Segoe UI",sans-serif}
+/* The whole game sits on this stage. On an upright phone the stage is turned a quarter turn, so the game is always wide.
+   --t --r --b --l are the notch-safe margins of the stage's own top, right, bottom and left. */
+#stage{position:absolute;top:0;left:0;width:100%;height:100%;overflow:hidden;transform-origin:0 0;
+  --t:env(safe-area-inset-top);--r:env(safe-area-inset-right);--b:env(safe-area-inset-bottom);--l:env(safe-area-inset-left)}
+#stage.turned{--t:env(safe-area-inset-right);--r:env(safe-area-inset-bottom);--b:env(safe-area-inset-left);--l:env(safe-area-inset-top)}
+canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
+button:focus-visible{outline:2px solid #fff;outline-offset:3px}
+.layer{position:absolute;inset:0;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s;
+  padding:calc(var(--t) + 16px) calc(var(--r) + 20px) calc(var(--b) + 16px) calc(var(--l) + 20px)}
+.layer.on{opacity:1;visibility:visible}
+.layer.on button{pointer-events:auto}
+
+/* in-game display */
+#dist{font-size:30px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums}
+#dist small{font-size:16px;margin-left:3px}
+#score{font-size:15px;margin-top:6px;font-variant-numeric:tabular-nums}
+#combo{display:table;margin-top:10px;padding:3px 12px;border-radius:16px;background:rgba(32,16,38,.5);font-size:18px;font-weight:600;color:#ffe3a1;opacity:0;transition:opacity .25s;font-variant-numeric:tabular-nums}
+#combo.on{opacity:1}
+#glide{position:relative;width:92px;height:4px;border-radius:2px;background:rgba(255,255,255,.28);margin-top:12px;overflow:hidden}
+#glide i{position:absolute;inset:0;background:#fff;transform-origin:left;transform:scaleX(0)}
+#glide.ready i{background:#ffd36b}
+#glideL{font-size:13px;margin-top:5px;opacity:0;transition:opacity .25s}
+#glideL.on{opacity:1}
+#pauseB{position:absolute;top:calc(var(--t) + 6px);right:calc(var(--r) + 8px);width:48px;height:48px;display:grid;place-items:center}
+#pauseB svg{width:20px;height:20px;fill:#fff}
+#hint{position:absolute;left:50%;top:25%;transform:translateX(-50%);width:max-content;max-width:86%;padding:8px 18px;border-radius:22px;background:rgba(32,16,38,.55);text-align:center;font-size:18px;opacity:0;transition:opacity .4s}
+#hint.on{opacity:1}
+.zen #score,.zen #combo,.zen #dist,.zen #glide,.zen #glideL{display:none}
+
+/* start screen */
+#menu{display:flex;flex-direction:column;align-items:center;text-align:center;justify-content:space-between}
+#menu h1{font-size:clamp(46px,14vmin,84px);font-weight:300;letter-spacing:-.02em;line-height:1;margin-top:9vh}
+#menu p.go{font-size:19px;margin-top:14px}
+.low{display:flex;flex-direction:column;align-items:center;gap:14px;text-shadow:0 1px 10px rgba(40,10,30,.5)}
+.how{list-style:none;padding:0;display:grid;gap:3px;font-size:15px}
+.how b{font-weight:700}
+.sw{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 18px 0 14px;border-radius:24px;background:rgba(38,16,38,.55);font-size:17px}
+.sw i{width:42px;height:26px;border-radius:13px;background:rgba(255,255,255,.3);position:relative;transition:background .2s}
+.sw i::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
+.sw[aria-checked=true] i{background:#f2a24b}
+.sw[aria-checked=true] i::after{transform:translateX(16px)}
+.turn{font-size:15px;display:none}.turned .turn{display:block}
+#bestM{font-size:15px;min-height:21px}
+
+/* pause and game-over cards */
+.mid{display:grid;place-items:center}
+.card{width:min(330px,100%);padding:24px 24px 14px;border-radius:22px;background:rgba(32,16,38,.82);text-align:center}
+.card h2{font-size:18px;font-weight:500}
+.big{font-size:58px;font-weight:300;line-height:1.1;margin-top:4px;font-variant-numeric:tabular-nums}
+.big small{font-size:24px}
+.new{color:#ffd36b;font-size:15px;min-height:21px}
+.card dl{display:grid;grid-template-columns:1fr auto;gap:5px 12px;text-align:left;margin:12px 0 14px;font-size:16px}
+.card dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+.main{display:block;width:100%;min-height:52px;border-radius:26px;background:#ffd9a0;color:#3a1730;font-weight:600;font-size:18px}
+.sub{min-height:48px;padding:0 16px;font-size:16px}
+.row{display:flex;justify-content:center;gap:8px;margin-top:4px}
+button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
+.card{transform:translateY(22px) scale(.97);transition:transform .45s cubic-bezier(.2,.9,.3,1.15)}
+.on .card{transform:none}
+#combo.on{animation:pop .3s cubic-bezier(.2,.9,.3,1.3)}@keyframes pop{from{transform:scale(.8)}}
+#fade{position:absolute;inset:0;background:#2a1430;opacity:0;pointer-events:none;transition:opacity .16s}
+#fade.on{opacity:1}
+.short #menu h1{margin-top:6px;font-size:60px}.short #menu p.go{margin-top:8px}
+.short .how{grid-auto-flow:column;gap:22px}.short .low{gap:7px}
+.short .card{padding:12px 22px 4px}.short .big{font-size:40px;margin-top:0}.short .card dl{margin:4px 0 8px;gap:1px 12px;font-size:15px}.short .main{min-height:46px}.short #over .sub{min-height:44px}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
+</style>
+</head>
+<body>
+<div id="stage">
+<canvas id="c"></canvas>
+
+<div id="hud" class="layer">
+  <div id="dist"><span id="distN">0</span><small>m</small></div>
+  <div id="score">0</div>
+  <div id="glide"><i id="glideF"></i></div>
+  <div id="glideL">Glide ready: swipe down</div>
+  <div id="combo"></div>
+  <div id="hint"></div>
+  <button id="pauseB" aria-label="Pause"><svg viewBox="0 0 20 20"><rect x="3" y="2" width="5" height="16" rx="1.5"/><rect x="12" y="2" width="5" height="16" rx="1.5"/></svg></button>
+</div>
+
+<div id="menu" class="layer on">
+  <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
+  <div class="low">
+    <div id="bestM"></div><div class="turn">Hold your phone sideways</div>
+    <ul class="how"><li><b>Tap</b> to jump</li><li><b>Hold in the air</b> to backflip</li><li><b>Swipe down in the air</b> to glide</li></ul>
+    <button id="zenB" class="sw" role="switch" aria-checked="false"><i></i>Zen Mode</button>
+  </div>
+</div>
+
+<div id="pause" class="layer mid"><div class="card">
+  <h2>Paused</h2><p style="height:14px"></p>
+  <button id="resumeB" class="main">Keep riding</button>
+  <div class="row"><button id="soundB" class="sub">Sound on</button><button id="homeB" class="sub">Start screen</button></div>
+</div></div>
+
+<div id="over" class="layer mid"><div class="card">
+  <h2 id="why">Wiped out</h2>
+  <div class="big"><span id="oDist">0</span><small> m</small></div>
+  <div class="new" id="oNew"></div>
+  <dl><dt>Trick score</dt><dd id="oTrick">0</dd><dt>Best combo</dt><dd id="oCombo">×1</dd><dt>Embers</dt><dd id="oCoin">0</dd><dt>Total score</dt><dd id="oTotal">0</dd></dl>
+  <button id="againB" class="main">Tap to Ride Again</button>
+  <button id="home2B" class="sub">Start screen</button>
+</div></div>
+<div id="fade"></div>
+</div>
+
+<script>
+(function(){
+'use strict';
+/* =====================================================================
+   MAP OF THIS FILE
+   1. Settings and small math helpers
+   2. Terrain   - makes the dunes a little ahead of you, forgets them behind you
+   3. Pools     - fixed lists of rocks, embers, balloons, particles (never re-created)
+   4. Sound     - everything is synthesized, no audio files
+   5. Rider     - physics, tricks, crashes
+   6. Input     - touch, mouse, keyboard
+   7. Sky       - colors for the day/night cycle, weather
+   8. Drawing   - back to front, once per frame
+   9. Screens and the main loop
+   World units: x grows to the right, y grows DOWN (same as canvas).
+   ===================================================================== */
+
+/* ---------- 1. Settings and helpers ---------- */
+const BODY = 0.53;       // rider drawing size
+const DROP = 0.33;       // average steepness of the desert
+const TUNE = {
+  gravity: 670,         // pull while in the air
+  slopePull: 620,       // how hard a slope speeds you up or slows you down
+  drag: 0.00066,        // air drag; grows with speed squared, so speed levels off
+  rub: 26,              // constant sand friction
+  minSpeed: 310,        // a gentle push keeps you from stopping on uphills
+  maxSpeed: 860,
+  jump: 300,
+  stick: 2.0,           // how strongly the board hugs the sand over crests
+  flipSpin: 6.3,        // radians per second while holding
+  crashAngle: 1.05,     // land more than ~60 degrees off the slope = wipeout
+  perfectAngle: 0.2,    // land within ~11 degrees = speed boost
+  glideTime: 4.6,
+  unitsPerMeter: 22,
+  phaseMeters: 400      // distance for each of the 7 sky moods
+};
+const PI = Math.PI, TAU = PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const smooth = t => { t = t < 0 ? 0 : t > 1 ? 1 : t; return t * t * (3 - 2 * t); };
+const wrapA = a => { a = (a + PI) % TAU; return (a < 0 ? a + TAU : a) - PI; };   // any angle -> -180..180 degrees
+const rand = (a, b) => a + Math.random() * (b - a);
+// Same input always gives the same "random" number, so scenery never needs storing.
+function hash(i, s) {
+  let h = Math.imul(i ^ Math.imul(s + 1, 0x9E3779B1), 0x85EBCA6B);
+  h ^= h >>> 13; h = Math.imul(h, 0xC2B2AE35); h ^= h >>> 16;
+  return (h >>> 0) / 4294967296;
+}
+// Smooth 1D noise in -1..1 (random values with a soft curve drawn between them).
+function noise(x, s) {
+  const i = Math.floor(x), f = x - i, u = f * f * f * (f * (f * 6 - 15) + 10);
+  return lerp(hash(i, s), hash(i + 1, s), u) * 2 - 1;
+}
+const $ = id => document.getElementById(id);
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- 2. Terrain ----------
+   Heights are saved every 12 units in a "ring": a fixed-size array that wraps
+   around, so old ground gets overwritten and memory never grows. */
+const STEP = 12, RING = 1024, MASK = RING - 1;
+const hgt = new Float64Array(RING);   // height at each point
+const slp = new Float32Array(RING);   // slope at each point
+const cell = new Uint8Array(RING);    // piece between point i and i+1: 0 sand, 1 open canyon, 2 bridge, 3 water
+const carve = new Uint8Array(RING);   // did the board touch here? (draws the groove)
+let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0;
+const seg = { type: 0, xa: 0, xb: 0, ya: 0, yb: 0, g0: 0, g1: 0, kick: 0, kLen: 0, far: 0, n: 0, dip: 0 };
+const PLAIN = 0, ROCKS = 1, RAMP = 2, FLAGS = 3, CANYON = 4, BRIDGE = 5, WATER = 6;
+const noSand = i => { const c = cell[i & MASK]; return c === 1 || c === 2; };   // no sand here
+
+// The natural dunes: a steady downhill + layered sine waves + noise.
+function dune(x) {
+  return x * DROP
+    + Math.sin(x / 235 + seed) * 82 * (0.75 + 0.35 * noise(x / 1900, 5))
+    + Math.sin(x / 560 + seed * 2.3) * 80
+    + noise(x / 900, seed) * 115
+    + noise(x / 330, seed + 7) * 9;
+}
+// Inside a set piece (ramp, canyon...) the dunes blend into a designed shape.
+function shape(x) {
+  const base = dune(x);
+  if (seg.type <= ROCKS) return base;
+  const w = Math.min(smooth((x - seg.xa) / 280), smooth((seg.xb - x) / 280));
+  const line = p => lerp(seg.ya, seg.yb, (p - seg.xa) / (seg.xb - seg.xa));
+  let d = line(x);
+  if (seg.type === WATER) {                                     // a level pool, then a long slope down from its far bank
+    const top = line(seg.g0);
+    if (x > seg.g0) d = x < seg.g1 ? top : top + (d - top) * smooth((x - seg.g1) / (seg.xb - seg.g1 - 120));
+    return lerp(base, d, w);
+  }
+  const k = clamp((x - (seg.g0 - seg.kLen)) / seg.kLen, 0, 1);
+  if (x <= seg.g0) d -= seg.kick * k * k * (1.35 - .35 * k);     // the upward lip, eased near the top
+  else if (seg.type === CANYON || seg.type === BRIDGE) {
+    if (x < seg.g1) {
+      const t = (x - seg.g0) / (seg.g1 - seg.g0);
+      d = lerp(line(seg.g0) - seg.kick, line(seg.g1) + seg.far, t);
+      if (seg.type === BRIDGE) d += 4 * t * (1 - t) * 24;       // bridge sags in the middle
+    } else d += seg.far * (1 - smooth((x - seg.g1) / 320));
+  } else {                                                      // ramp / flags: ground drops away
+    const t = (x - seg.g0) / seg.dip, back = smooth((x - seg.g1) / 300);
+    d += lerp(-seg.kick, seg.far, smooth(t)) * (1 - back);
+  }
+  return lerp(base, d, w);
+}
+const snap = x => Math.round(x / STEP) * STEP;
+function nextSegment(x) {
+  const hard = clamp((x - startX) / TUNE.unitsPerMeter / 2600, 0, 1), r = Math.random();
+  segCount++;
+  let type;
+  if (segCount < 3 || x < startX + 750) { type = PLAIN; segCount = Math.min(segCount, 3); }   // a calm first few seconds
+  else if (genZen) type = r < .26 ? PLAIN : r < .48 ? RAMP : r < .68 ? FLAGS : r < .84 ? WATER : BRIDGE;
+  else if (segCount - lastBig > 1 && r < .5) {                  // big set pieces are never back to back
+    const q = Math.random();
+    type = q < .27 ? RAMP : q < .48 ? FLAGS : q < .72 ? CANYON : q < .87 ? WATER : BRIDGE;
+  } else type = r < .62 ? PLAIN : ROCKS;
+  if (!genZen && type === PLAIN && x > startX + 750 && Math.random() < .35 + hard * .45 && segCount > 4) type = ROCKS;
+  if (type >= RAMP) lastBig = segCount;
+
+  const s = seg; s.type = type; s.xa = x; s.kick = 0; s.kLen = 280; s.far = 0; s.n = 0; s.dip = 260;
+  let len = 600;
+  if (type === PLAIN) len = rand(700, 1300);
+  if (type === ROCKS) { len = rand(800, 1150) - hard * 200; s.n = Math.random() < .25 + hard * .4 ? 2 : 1; }
+  if (type === RAMP) { s.g0 = x + 620; s.dip = 440; s.g1 = s.g0 + 560; s.kick = rand(85, 125); s.far = rand(110, 180); len = 1700; }
+  if (type === FLAGS) { s.n = 2 + (Math.random() * 3 | 0); s.g0 = x + 560; s.g1 = s.g0 + s.n * 310; s.kick = 30; s.kLen = 200; s.far = 58; s.dip = 320; len = 560 + s.n * 310 + 480; }
+  if (type === CANYON) { const wide = Math.random() < .5, w = wide ? 700 : rand(290, 350) + hard * rand(30, 150); s.n = wide ? 1 : 0; s.g0 = x + 640; s.g1 = s.g0 + w; s.kick = 100; s.far = 55; len = 640 + w + 680; }
+  if (type === BRIDGE) { const w = rand(460, 760); s.g0 = x + 440; s.g1 = s.g0 + w; len = 440 + w + 440; }
+  if (type === WATER) { const w = rand(700, 1100); s.g0 = x + 400; s.g1 = s.g0 + w; len = 400 + w + 1000; }
+  s.g0 = snap(s.g0); s.g1 = snap(s.g1); s.xb = snap(x + len);
+  s.ya = dune(s.xa); s.yb = dune(s.xb);
+}
+// Called when a segment's ground exists, to place things on it.
+function furnish() {
+  const s = seg, L = s.xb - s.xa;
+  for (let i = 0; i < 4; i++) {                                 // scenery
+    const x = s.xa + Math.random() * L;
+    if (s.type >= CANYON && x > s.g0 - 60 && x < s.g1 + 60) continue;
+    if (Math.random() < .75) { const k = Math.random() * 7 | 0; addProp(x, k, k > 2 ? rand(1.7, 3.1) : k === 0 ? rand(1, 2.6) : rand(.6, 1.1)); }
+  }
+  if (s.type === PLAIN) {
+    if (Math.random() < .6) { const n = 5 + (Math.random() * 4 | 0), x = s.xa + 80; for (let i = 0; i < n; i++) addCoin(x + i * 42, heightAt(x + i * 42) - 26); }
+  }
+  if (s.type === ROCKS) {
+    for (let i = 0; i < s.n; i++) {
+      const x = s.xa + L * (s.n === 1 ? .55 : .3 + i * .5), r = rand(15, 23);
+      addRock(x, heightAt(x), r);
+      if (Math.random() < .7) for (let k = -2; k <= 2; k++) addCoin(x + k * 46, heightAt(x + k * 46) - 74 + k * k * 10);
+    }
+  }
+  if (s.type === RAMP || s.type === CANYON) {                   // embers along the path a jump would take
+    const y0 = heightAt(s.g0), v = 560, vy = slopeAt(s.g0 - 6) * v - TUNE.jump * .8;
+    const n = s.type === RAMP ? 10 : 7, T = s.type === RAMP ? 1.3 : (s.g1 - s.g0) / v;
+    for (let i = 1; i <= n; i++) { const t = T * i / n; addCoin(s.g0 + v * t, y0 - 22 + vy * t + .5 * TUNE.gravity * t * t); }
+  }
+  if (s.type === RAMP) {                                        // sometimes the sky holds a ring or a diamond of embers
+    const x = s.g0 + 470, y = heightAt(s.g0) - 120, q = Math.random();
+    if (q < .3) for (let i = 0; i < 18; i++) addCoin(x + Math.cos(i / 18 * TAU) * 105, y + Math.sin(i / 18 * TAU) * 105);
+    else if (q < .55) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) addCoin(x + (a - b) * 34, y + (a + b) * 38);
+  }
+  if (s.type === RAMP && Math.random() < .35) addBalloon(s.g0 + 700, heightAt(s.g0 + 700) - 130, 125);
+  if (s.type === CANYON) {
+    const w = s.g1 - s.g0, y = heightAt(s.g0);
+    addCanyon(s.g0, s.g1, y, heightAt(s.g1), 0);
+    if (s.n) addBalloon(s.g0 + 460, y - 50, 160);              // too wide to be sure of: a giant balloon to bounce off
+  }
+  if (s.type === BRIDGE) {
+    addCanyon(s.g0, s.g1, heightAt(s.g0), heightAt(s.g1), 1);
+    if (Math.random() < .6) { const m = (s.g0 + s.g1) / 2; for (let k = -3; k <= 3; k++) addCoin(m + k * 40, heightAt(m + k * 40) - 26); }
+    if (Math.random() < .4) addBalloon((s.g0 + s.g1) / 2 + 60, heightAt((s.g0 + s.g1) / 2) - 150, 120);
+  }
+  if (s.type === WATER) {
+    const o = take(waters); o.g0 = s.g0; o.g1 = s.g1; o.y = heightAt(s.g0 + 24);
+    const m = (s.g0 + s.g1) / 2; if (Math.random() < .7) for (let k = -4; k <= 4; k++) addCoin(m + k * 38, o.y - 30 - (Math.abs(k) % 2) * 26);
+    addProp(s.g0 - 60, 3, 2.7); addProp(s.g0 - 120, 6, 2.1); addProp(s.g1 + 50, 4, 2.2);
+  }
+  if (s.type === FLAGS) {
+    const y = heightAt(s.g0) - 44, drop = (s.yb - s.ya) / L * .85;
+    addFlags(s.g0 + 26, y, 310, s.n, drop);
+  }
+}
+function growTerrain(toX) {
+  while (genI * STEP < toX) {
+    const x = genI * STEP;
+    if (x >= seg.xb) { furnish(); nextSegment(x); }
+    const i = genI & MASK, p = (genI - 1) & MASK, q = (genI - 2) & MASK;
+    hgt[i] = shape(x);
+    carve[i] = 0;
+    cell[i] = seg.type >= CANYON && x >= seg.g0 && x < seg.g1 ? seg.type - CANYON + 1 : 0;
+    // slope of the previous point; at a canyon edge only look at the sand side
+    const a = (hgt[p] - hgt[q]) / STEP, b = (hgt[i] - hgt[p]) / STEP;
+    slp[p] = noSand(genI - 2) === noSand(genI - 1) ? (a + b) / 2 : cell[p] ? a : b;
+    slp[i] = b;
+    genI++;
+  }
+}
+function heightAt(x) { const f = x / STEP, i = Math.floor(f); return lerp(hgt[i & MASK], hgt[(i + 1) & MASK], f - i); }
+function slopeAt(x) { const f = x / STEP, i = Math.floor(f); return lerp(slp[i & MASK], slp[(i + 1) & MASK], f - i); }
+function cellAt(x) { return cell[Math.floor(x / STEP) & MASK]; }
+
+/* ---------- 3. Pools ----------
+   Every object is made once, here. "Adding" a rock just overwrites the oldest
+   slot, so no garbage piles up and Safari never pauses mid-run to clean up. */
+function pool(n, make) { const a = []; for (let i = 0; i < n; i++) a.push(make()); a.next = 0; return a; }
+function take(p) { const o = p[p.next]; p.next = (p.next + 1) % p.length; o.on = true; return o; }
+const rocks = pool(20, () => ({ on: false, x: 0, y: 0, r: 0, s: 0 }));
+const coins = pool(260, () => ({ on: false, x: 0, y: 0 }));
+const balloons = pool(10, () => ({ on: false, x: 0, y: 0, r: 0, hit: 0, c: 0 }));
+const flags = pool(6, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0 }));
+const waters = pool(5, () => ({ on: false, g0: 0, g1: 0, y: 0 }));
+const canyons = pool(6, () => ({ on: false, g0: 0, g1: 0, y0: 0, y1: 0, bridge: 0 }));
+const props = pool(50, () => ({ on: false, x: 0, y: 0, k: 0, s: 1 }));
+const labels = pool(6, () => ({ on: false, x: 0, y: 0, t: 0, txt: '' }));
+function addRock(x, y, r) { const o = take(rocks); o.x = x; o.y = y; o.r = r; o.s = Math.random() * 99 | 0; }
+function addCoin(x, y) { const o = take(coins); o.x = x; o.y = Math.min(y, heightAt(x) - 16); }
+function addBalloon(x, top, r) { const o = take(balloons); o.x = x; o.y = top + r; o.r = r; o.hit = 0; o.c = Math.random() * 3 | 0; }
+function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; }
+function addCanyon(g0, g1, y0, y1, b) { const o = take(canyons); o.g0 = g0; o.g1 = g1; o.y0 = y0; o.y1 = y1; o.bridge = b; }
+function addProp(x, k, s) { const o = take(props); o.x = x; o.y = heightAt(x); o.k = k; o.s = s; }
+function addLabel(txt) { const o = take(labels); o.txt = txt; o.x = R.x; o.y = R.y - 74; o.t = 1.3; }
+function wireY(f, x) {                                          // height of a flag line, sagging between poles
+  const u = (x - f.x) / f.len, t = u - Math.floor(u);
+  return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * 15;
+}
+// Particles live in flat number arrays: one slot per particle.
+const PN = 460, pX = new Float32Array(PN), pY = new Float32Array(PN), pVX = new Float32Array(PN), pVY = new Float32Array(PN),
+  pT = new Float32Array(PN), pL = new Float32Array(PN), pS = new Float32Array(PN), pK = new Uint8Array(PN);
+let pNext = 0, pBase = 0;                                       // pBase keeps the numbers small for precision
+function puff(x, y, vx, vy, life, size, kind) {                 // kind: 0 sand, 1 spark, 2 rock chip
+  const i = pNext; pNext = (pNext + 1) % PN;
+  pX[i] = x - pBase; pY[i] = y - pBase * DROP; pVX[i] = vx; pVY[i] = vy; pT[i] = pL[i] = life; pS[i] = size; pK[i] = kind;
+}
+function burst(n, x, y, vx, spread, kind, size) {
+  for (let i = 0; i < n; i++) puff(x + rand(-8, 8), y + rand(-4, 4), vx + rand(-spread, spread), rand(-spread * 1.3, spread * .15), rand(.4, .95), rand(size * .5, size), kind);
+}
+function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, props, labels]) for (const o of p) o.on = false; pT.fill(0); }
+
+/* ---------- 4. Sound ---------- */
+const Snd = {
+  ctx: null, on: true, voices: 0, step: 0, padT: 2,
+  scale: [0, 2, 4, 7, 9],                                       // pentatonic: any two notes sound good together
+  // iOS only allows sound to start inside a real touch, so this runs on touch end.
+  unlock() {
+    if (G.state === 'pause') return;
+    if (!this.ctx) {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      try { this.build(new AC()); } catch (e) { this.ctx = null; return; }
+    }
+    if (this.ctx.state !== 'running' && !document.hidden) { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
+  },
+  build(c) {
+    this.ctx = c;
+    const master = this.master = c.createGain(); master.gain.value = this.on ? .9 : 0;
+    const comp = c.createDynamicsCompressor(); master.connect(comp); comp.connect(c.destination);
+    // Pink noise: random static with the harsh highs rolled off.
+    const n = c.sampleRate * 4 | 0, fadeN = c.sampleRate * .25 | 0, raw = new Float32Array(n + fadeN);
+    let a = 0, b = 0, d = 0, e = 0, f = 0, g = 0, h = 0;
+    for (let i = 0; i < raw.length; i++) {
+      const w = Math.random() * 2 - 1;
+      a = .99886 * a + w * .0555179; b = .99332 * b + w * .0750759; d = .969 * d + w * .153852;
+      e = .8665 * e + w * .3104856; f = .55 * f + w * .5329522; g = -.7616 * g - w * .016898;
+      raw[i] = (a + b + d + e + f + g + h + w * .5362) * .11; h = w * .115926;
+    }
+    const buf = c.createBuffer(1, n, c.sampleRate), out = buf.getChannelData(0);
+    for (let i = 0; i < n; i++) out[i] = i < fadeN ? raw[i] * Math.sqrt(i / fadeN) + raw[n + i] * Math.sqrt(1 - i / fadeN) : raw[i];  // blend ends so the loop has no click
+    this.buf = buf;
+    const src = c.createBufferSource(); src.buffer = buf; src.loop = true;
+    const wf = this.windF = c.createBiquadFilter(); wf.type = 'lowpass'; wf.frequency.value = 300; wf.Q.value = .8;
+    const wg = this.windG = c.createGain(); wg.gain.value = 0;
+    src.connect(wf); wf.connect(wg); wg.connect(master);
+    const hp = c.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 2400;
+    const sf = this.sandF = c.createBiquadFilter(); sf.type = 'peaking'; sf.frequency.value = 4200; sf.gain.value = 8;
+    const sg = this.sandG = c.createGain(); sg.gain.value = 0;
+    src.connect(hp); hp.connect(sf); sf.connect(sg); sg.connect(master);
+    src.start();
+    // Soft echo for the chimes.
+    const bus = this.bus = c.createGain(), dl = c.createDelay(1), fb = c.createGain(), lp = c.createBiquadFilter(), wet = c.createGain();
+    dl.delayTime.value = .31; fb.gain.value = .42; lp.type = 'lowpass'; lp.frequency.value = 2200; wet.gain.value = .5;
+    bus.connect(master); bus.connect(dl); dl.connect(lp); lp.connect(fb); fb.connect(dl); lp.connect(wet); wet.connect(master);
+  },
+  ready() { return this.ctx && this.ctx.state === 'running' && this.on; },
+  hz(k) { const s = this.scale; return 261.63 * Math.pow(2, (s[((k % 5) + 5) % 5] + 12 * Math.floor(k / 5)) / 12); },
+  // One chime: a sine plus a quieter overtone, quick start, long fade.
+  note(k, vol, len, delay, soft) {
+    if (!this.ready() || this.voices > 14) return;
+    const c = this.ctx, t = c.currentTime + (delay || 0), f = this.hz(k), g = c.createGain();
+    const o = c.createOscillator(), o2 = c.createOscillator(), g2 = c.createGain();
+    o.type = soft ? 'triangle' : 'sine'; o.frequency.value = f; o2.type = 'sine'; o2.frequency.value = f * (soft ? 1.004 : 3.01); g2.gain.value = soft ? .6 : .16;
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + (soft ? len * .35 : .008)); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+    o.connect(g); o2.connect(g2); g2.connect(g); g.connect(this.bus);
+    o.start(t); o2.start(t); o.stop(t + len + .05); o2.stop(t + len + .05);
+    this.voices++; o.onended = () => { this.voices--; g.disconnect(); };
+  },
+  coin(n) { this.note(5 + (n % 8), .13, .9); },
+  flip(n) { for (let i = 0; i < 3 + n; i++) this.note(3 + i * 2, .12, 1.5, i * .075); },
+  perfect() { this.note(5, .09, 1.1); this.note(8, .08, 1.3, .07); },
+  grind(n) { this.note(3 + [0, 2, 4, 3, 5, 4, 7, 6][n % 8], .09, .8); },
+  bounce() { this.note(0, .16, .7); this.note(4, .13, .9, .06); this.note(7, .11, 1.1, .12); },
+  thud(vol, freq, len) {
+    if (!this.ready()) return;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.buf; f.type = 'lowpass'; f.frequency.setValueAtTime(freq, t); f.frequency.exponentialRampToValueAtTime(80, t + len);
+    g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 3); s.stop(t + len);
+    s.onended = () => g.disconnect();
+  },
+  // Follow the rider. Every 4th frame is plenty and keeps Safari's audio queue short.
+  follow(dt, speed, onSand, storm, active) {
+    if (!this.ctx) return;
+    if (active && (this.padT -= dt) < 0) { this.padT = rand(4, 7); const r = [-10, -8, -7, -5][Math.random() * 4 | 0]; this.note(r, .05, 6, 0, true); this.note(r + 3, .035, 6, .4, true); }
+    if (++this.step & 3) return;
+    const t = this.ctx.currentTime, v = clamp((speed - 200) / 600, 0, 1);
+    this.windG.gain.setTargetAtTime(active ? .1 + v * .42 + storm * .35 : .06, t, .15);
+    this.windF.frequency.setTargetAtTime(260 + v * v * 1500 + storm * 500, t, .15);
+    this.sandG.gain.setTargetAtTime(active && onSand ? .07 + v * .2 : 0, t, onSand ? .05 : .02);
+    this.sandF.frequency.setTargetAtTime(3400 + v * 2600, t, .1);
+  },
+  toggle() { this.on = !this.on; if (this.ctx) this.master.gain.setTargetAtTime(this.on ? .9 : 0, this.ctx.currentTime, .05); }
+};
+
+/* ---------- 5. Rider ---------- */
+const R = {
+  x: 0, y: 0, vx: 0, vy: 0, v: 0, ang: 0, spin: 0, turned: 0,
+  ground: true, wire: null, glide: false, dead: false, why: '',
+  air: 0, coyote: 0, boost: 0, push: 0, show: 0, bend: 0, crouch: 0, tuck: 0, wing: 0, grindT: 0, grindN: 0,
+  bx: 0, by: 0, bvx: 0, bvy: 0, ba: 0,                          // the loose board after a wipeout
+  deadT: 0, spray: 0
+};
+const G = {                                                     // the current run
+  state: 'menu', zen: false, x0: 0, coins: 0, coinRun: 0, coinT: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1,
+  charge: 0, glideReady: false, best: 0, sky: 0, shake: 0, time: 0, hinted: 0, overAt: 0
+};
+const I = { down: false, t: 0, lastTap: -9, tapAge: 9, sx: 0, sy: 0, used: false };
+const meters = () => Math.max(0, Math.floor((R.x - G.x0) / TUNE.unitsPerMeter));
+const peaceful = () => G.zen || G.state === 'menu';
+
+function trick(points, name, multUp, charge) {
+  if (G.state !== 'play') return;
+  G.charge = Math.min(1, G.charge + charge);
+  if (G.charge >= 1 && !G.glideReady) { G.glideReady = true; if (!G.zen) hint('Swipe down in the air to glide', 'glide'); }
+  if (G.zen) return;
+  G.chain += points; if (multUp) G.mult++;
+  if (G.mult > G.bestMult) G.bestMult = G.mult;
+  G.chainT = 2.4;
+  if (name) addLabel(name);
+}
+function bank() { G.tricks += G.chain * G.mult; G.chain = 0; G.mult = 1; }
+
+function jump(power) {
+  R.vy = Math.max(R.vy - power, -900); R.ground = false; R.wire = null; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = 0; R.bend = -7;
+  burst(7, R.x - 10, R.y, R.vx * .3, 60, 0, 3.4);
+  Snd.thud(.16, 700, .14);
+}
+function press() {
+  I.down = true; I.t = 0; I.used = false; I.tapAge = 0;
+  if (G.state !== 'play' || R.dead) return;
+  const now = G.time, dbl = now - I.lastTap < .32; I.lastTap = now;
+  if (R.ground || R.wire || (R.coyote > 0 && R.vy > -50)) jump(TUNE.jump);
+  else if (dbl) toggleGlide();
+}
+function release() { I.down = false; }
+function toggleGlide() {
+  I.used = true;
+  if (R.ground || R.dead || R.wire) return;
+  if (R.glide) { R.glide = false; return; }
+  if (!G.glideReady && !G.zen) return;
+  R.glide = true; R.ang = wrapA(R.ang); R.spin = 0; R.turned = 0;
+  Snd.note(4, .1, 1.4); Snd.note(7, .08, 1.6, .1);
+}
+function crash(why) {
+  if (R.dead) return;
+  if (peaceful()) {                                             // Zen: a puff of sand and you carry on
+    R.ground = true; R.glide = false; R.wire = null; R.y = heightAt(R.x); R.ang = Math.atan(slopeAt(R.x)); R.spin = 0; R.turned = 0;
+    R.v = Math.max(TUNE.minSpeed, R.v * .7); burst(16, R.x, R.y, R.v * .5, 90, 0, 5); Snd.thud(.2, 500, .3); return;
+  }
+  R.dead = true; R.why = why; R.deadT = 0; R.glide = false; R.wire = null; R.boost = 0;
+  if (R.ground) { R.vx = R.v * Math.cos(R.ang); R.vy = -170; }
+  R.ground = false; R.spin = 8; R.vx *= .7;
+  R.bx = R.x; R.by = R.y - 4; R.bvx = R.vx * 1.15; R.bvy = -300; R.ba = R.ang;
+  burst(26, R.x, R.y, R.vx * .5, 150, 0, 6);
+  Snd.thud(.6, 1100, .5); G.shake = calm ? 0 : 9; bank();
+}
+// Touching down on sand or on a flag line.
+function land(surface, onWire) {
+  const off = Math.abs(wrapA(R.ang - surface));
+  if (off > TUNE.crashAngle && !R.glide) {
+    if (onWire) return false;
+    crash('Landed off balance'); if (R.dead) return false;
+  }
+  const flips = R.glide ? 0 : Math.floor((-R.turned + 1) / TAU), big = R.air > .38;
+  const c = Math.cos(surface), s = Math.sin(surface);
+  // Keep the speed that points along the slope, but never lose more than 12% at once: sudden braking feels jerky.
+  // A big gain is poured in gradually through "push" for the same reason.
+  const full = Math.min(Math.max(R.vx * c + R.vy * s, R.vx * .88), TUNE.maxSpeed), now = Math.min(full, R.vx * 1.1);
+  R.push += full - now; R.v = Math.max(now, TUNE.minSpeed * .8);
+  const hit = Math.abs(-R.vx * s + R.vy * c);
+  R.ang = surface; R.spin = 0; R.turned = 0; R.bend += clamp(hit / 45, 2, 11); R.glide = false;
+  if (flips > 0) {
+    trick(100 * flips * flips, flips === 1 ? 'Backflip' : flips === 2 ? 'Double backflip' : flips + '× backflip', true, .5 * flips);
+    R.push += 110 * flips; R.boost = Math.max(R.boost, 2.2 + flips * .5); Snd.flip(flips);
+  } else if (big && off < TUNE.perfectAngle && !onWire) {
+    trick(20, 'Clean landing', false, .12);
+    R.push += 35; R.boost = Math.max(R.boost, .9); Snd.perfect();
+  }
+  const wet = !onWire && cellAt(R.x) === 3;
+  if (!onWire) { burst(Math.min(wet ? 26 : 16, 4 + hit / (wet ? 20 : 40) | 0), R.x, R.y, R.v * .4, 70 + hit * (wet ? .3 : .12), wet ? 4 : 0, 4.4); if (big) Snd.thud(clamp(hit / 1400, .08, .3), 480, .2); }
+  return true;
+}
+
+function stepRider(dt) {
+  if (R.dead) return stepDead(dt);
+  R.boost = Math.max(0, R.boost - dt); I.t += dt; I.tapAge += dt;
+  if (R.ground || R.wire) { const d = R.push * Math.min(1, 4 * dt); R.push -= d; R.v = Math.min(R.v + d, TUNE.maxSpeed); }  // speed boosts pour in over about half a second
+  if (R.wire) return stepWire(dt);
+  if (R.ground) {
+    const a = Math.atan(slopeAt(R.x));
+    let acc = TUNE.slopePull * Math.sin(a) - TUNE.drag * R.v * R.v - TUNE.rub;
+    if (R.boost > 0) acc += 150;
+    if (R.v < TUNE.minSpeed) acc += (TUNE.minSpeed - R.v) * 5 + 120;
+    R.v = clamp(R.v + acc * dt, 60, TUNE.maxSpeed);
+    R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a);
+    R.x += R.vx * dt;
+    const c = cellAt(R.x), falls = R.vx * slopeAt(R.x);         // how fast the ground is dropping under you
+    if (c === 1 || falls > R.vy + TUNE.gravity * TUNE.stick * dt) { // ground dropped away: you are flying
+      R.y += R.vy * dt; R.ground = false; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = .13;
+    } else {
+      R.y = heightAt(R.x); R.ang = Math.atan(slopeAt(R.x));
+      const wet = c === 3;
+      if (!c) carve[Math.floor(R.x / STEP) & MASK] = 1;
+      R.spray += dt * R.v * .2;
+      while (R.spray > 1) { R.spray--; if (wet) puff(R.x - 14, R.y - 2, R.vx * rand(.1, .75), -rand(50, 110 + R.v * .28), rand(.35, .8), rand(1.6, 4), 4); else { const k = Math.random(); puff(R.x - 8, R.y - 1, R.vx * (.2 + k * .5), R.vy * (.2 + k * .5) - rand(12, 34 + R.v * .11), rand(.3, .85), rand(2, 3 + R.v * .008), 0); } }
+    }
+  } else stepAir(dt);
+  if (!R.dead) hits();
+}
+function stepAir(dt) {
+  const px = R.x, py = R.y;
+  R.air += dt; R.coyote -= dt;
+  if (R.glide) {
+    const alt = heightAt(R.x) - R.y, up = I.down && I.t > .1 && alt < 420;
+    R.vy += ((up ? -85 : 62) - R.vy) * Math.min(1, 3.2 * dt);
+    R.vx += (620 - R.vx) * Math.min(1, .9 * dt);
+    R.ang += wrapA(Math.atan2(R.vy, R.vx) * .8 - R.ang) * Math.min(1, 6 * dt);
+    if (!G.zen) { G.charge -= dt / TUNE.glideTime; G.chainT = 3; if (G.charge <= 0) { G.charge = 0; G.glideReady = false; R.glide = false; } }
+  } else {
+    R.vy += TUNE.gravity * dt;
+    const flying = Math.atan2(R.vy, R.vx);
+    if (I.down && I.t > .11 && !I.used && G.state === 'play') R.spin += (-TUNE.flipSpin - R.spin) * Math.min(1, 14 * dt);
+    else {
+      // aim between the flight path and the sand you are about to meet
+      const off = wrapA(lerp(flying * .6, Math.atan(slopeAt(R.x + R.vx * .12)), clamp(1 - (heightAt(R.x) - R.y) / 160, .25, .8)) - R.ang);
+      if (R.turned > -.7 || Math.abs(off) < 1.4) R.spin += (off * 3.4 - R.spin) * Math.min(1, 9 * dt);  // not flipping, or nearly upright: settle for landing
+      else R.spin += (-1.6 - R.spin) * Math.min(1, 5 * dt);                             // mid-flip and let go: drift slowly
+    }
+    const d = R.spin * dt; R.ang += d; R.turned += d;
+  }
+  R.x += R.vx * dt; R.y += R.vy * dt;
+  // flag lines catch you from above
+  for (let i = 0; i < flags.length; i++) {
+    const f = flags[i];
+    if (!f.on || R.x < f.x || R.x > f.x + f.len * f.n) continue;
+    const w = wireY(f, R.x), w0 = wireY(f, Math.max(px, f.x)), sl = (wireY(f, R.x + 2) - w) / 2;
+    if (py <= w0 + 5 && R.y >= w - 3 && R.vy > sl * R.vx) {
+      if (land(Math.atan(sl), true)) { R.wire = f; R.y = w; R.grindT = 0; R.grindN = 0; trick(30, 'Flag grind', true, .1); Snd.grind(0); }
+      return;
+    }
+  }
+  const c = cellAt(R.x);
+  if (c === 1) {
+    if (R.y > heightAt(R.x) + 460) { R.dead = true; R.deadT = 1; R.why = 'Fell into the canyon'; bank(); }
+    return;
+  }
+  const h = heightAt(R.x);
+  if (R.y >= h) {
+    if (cellAt(px) === 1 && py > h + 26) {                      // hit the far wall of a canyon
+      R.x = px - 6; R.vx = -60; crash('Hit the canyon wall'); R.vx = -40; return;
+    }
+    R.y = h; const a = Math.atan(slopeAt(R.x));
+    if (land(a, false)) { R.ground = true; if (I.down && I.tapAge < .18 && G.state === 'play') jump(TUNE.jump); }
+  }
+}
+function stepWire(dt) {
+  const f = R.wire, sl = (wireY(f, R.x + 3) - wireY(f, R.x - 3)) / 6, a = Math.atan(sl);
+  R.v = clamp(R.v + (sl * 420 + 40 - TUNE.drag * .5 * R.v * R.v * .5) * dt, TUNE.minSpeed, TUNE.maxSpeed);
+  R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a); R.x += R.vx * dt; R.ang += wrapA(a - R.ang) * Math.min(1, 14 * dt);
+  if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
+  if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; }
+  else R.y = wireY(f, R.x);
+  hits();
+}
+function hits() {
+  for (let i = 0; i < rocks.length; i++) {
+    const o = rocks[i]; if (!o.on) continue;
+    if (Math.abs(R.x - o.x) < o.r * .75 + 3 && R.y > o.y - o.r * .92 && !R.wire) {
+      if (R.boost > 0 || peaceful()) { o.on = false; burst(18, o.x, o.y - 10, R.vx * .8, 170, 2, 7); trick(40, 'Smash', true, .2); Snd.thud(.45, 1600, .3); G.shake = calm ? 0 : 5; }
+      else { crash('Caught a rock'); return; }
+    }
+  }
+  const cy = R.y - 15;
+  for (let i = 0; i < coins.length; i++) {
+    const o = coins[i]; if (!o.on) continue;
+    const dx = o.x - R.x, dy = o.y - cy, near = dx * dx + dy * dy;
+    if (near < 9000) { o.x -= dx * .06; o.y -= dy * .06; }        // close embers get pulled in
+    if (near < 1250) {
+      o.on = false; if (G.state !== 'play') continue;
+      G.coinRun = G.coinT > 0 ? G.coinRun + 1 : 0; G.coinT = 1.2; G.coins++; G.charge = Math.min(1, G.charge + .012);
+      if (!G.zen) G.tricks += 5;
+      Snd.coin(G.coinRun); for (let k = 0; k < 4; k++) puff(o.x, o.y, R.vx * .5 + rand(-70, 70), rand(-90, 40), .5, 2.6, 1);
+    }
+  }
+  if (!R.ground && R.vy > 0) for (let i = 0; i < balloons.length; i++) {
+    const o = balloons[i]; if (!o.on) continue;
+    const dx = R.x - o.x, dy = R.y - balloonY(o), rr = o.r + 6;
+    if (dy < -o.r * .1 && dx * dx + dy * dy < rr * rr) {
+      R.vy = -530; R.glide = false; R.wire = null; o.hit = 1; R.air = 0; G.shake = calm ? 0 : 2;
+      trick(60, 'Balloon bounce', true, .3); Snd.bounce(); burst(6, R.x, R.y, R.vx * .5, 80, 1, 3);
+    }
+  }
+}
+function stepDead(dt) {                                         // tumble to a stop
+  R.deadT += dt; R.vy += TUNE.gravity * dt; R.x += R.vx * dt; R.y += R.vy * dt; R.ang += R.spin * dt;
+  R.bvy += TUNE.gravity * dt; R.bx += R.bvx * dt; R.by += R.bvy * dt; R.ba += 5 * dt;
+  if (cellAt(R.x) !== 1 && R.y > heightAt(R.x) && R.y < heightAt(R.x) + 60) {
+    if (R.vy > 160) burst(5, R.x, R.y, R.vx * .4, 70, 0, 4);
+    R.y = heightAt(R.x); R.vy *= -.25; R.vx *= .82; R.spin *= .8;
+  }
+  if (cellAt(R.bx) !== 1 && R.by > heightAt(R.bx) && R.by < heightAt(R.bx) + 60) { R.by = heightAt(R.bx); R.bvy *= -.3; R.bvx *= .93; R.ba = Math.atan(slopeAt(R.bx)); }
+}
+
+/* Scarf: a chain of points. Each point keeps its own momentum, then gets pulled
+   back to a fixed distance from the one before it. That is enough to look like cloth. */
+const SN = 28, sX = new Float64Array(SN), sY = new Float64Array(SN), oX = new Float64Array(SN), oY = new Float64Array(SN);
+let sLen = 5;
+function neck() { const c = Math.cos(R.show), s = Math.sin(R.show), lx = 3 + R.wing * 9, ly = -38 + R.crouch * 7 + R.tuck * 8 + R.wing * 14; const k = BODY, up = R.dead ? 14 : 0, y = ly + (R.dead ? 18 : 0); neck.x = R.x + (lx * c - y * s) * k; neck.y = R.y + (lx * s + y * c - up) * k; }
+function resetScarf() { neck(); for (let i = 0; i < SN; i++) { sX[i] = oX[i] = neck.x - i * 5; sY[i] = oY[i] = neck.y - i * 5 * Math.sin(R.ang); } }
+function stepScarf(dt) {
+  sLen += ((5.4 + Math.min(G.mult - 1, 8) * .75 + (R.boost > 0 ? 1.4 : 0)) - sLen) * Math.min(1, 3 * dt);
+  neck(); sX[0] = neck.x; sY[0] = neck.y;
+  const k = Math.pow(.8, dt * 60), t = G.time;
+  for (let i = 1; i < SN; i++) {
+    const vx = (sX[i] - oX[i]) * k, vy = (sY[i] - oY[i]) * k; oX[i] = sX[i]; oY[i] = sY[i];
+    const w = i / SN;
+    sX[i] += vx - 40 * w * dt;
+    sY[i] += vy + (9 + Math.sin(t * 8 - i * .5) * 42 * w) * dt;
+  }
+  for (let n = 0; n < 4; n++) for (let i = 1; i < SN; i++) {
+    const dx = sX[i] - sX[i - 1], dy = sY[i] - sY[i - 1], d = Math.hypot(dx, dy) || 1, f = (d - sLen) / d;
+    if (d > sLen || n) { sX[i] -= dx * f; sY[i] -= dy * f; }
+  }
+  for (let i = 1; i < SN; i++) if (!cellAt(sX[i])) { const g = heightAt(sX[i]) - 3; if (sY[i] > g && sY[i] < g + 90) sY[i] = g; }   // cloth rests on the sand
+}
+// Glowing trail while boosted: a ring of recent positions.
+const TN = 34, tX = new Float64Array(TN), tY = new Float64Array(TN), tA = new Float32Array(TN); let tHead = 0;
+function stepTrail(dt) {
+  for (let i = 0; i < TN; i++) tA[i] = Math.max(0, tA[i] - dt * 1.9);
+  { tHead = (tHead + 1) % TN; tX[tHead] = R.x - 4; tY[tHead] = R.y - 3; tA[tHead] = R.boost > 0 && !R.dead ? Math.min(1, R.boost) : 0; }
+}
+
+/* ---------- 6. Input ---------- */
+const cv = $('c'); let ctx = cv.getContext('2d', { alpha: false });
+cv.addEventListener('pointerdown', e => {
+  I.sx = e.clientX; I.sy = e.clientY;
+  if (G.state === 'menu') return void (I.armed = true);
+  press();
+});
+// "Down" on a turned stage is toward the left edge of the upright screen.
+addEventListener('pointermove', e => { if (I.down && !I.used && (turned ? I.sx - e.clientX : e.clientY - I.sy) > 34 && !R.ground && G.state === 'play') toggleGlide(); });
+addEventListener('pointerup', e => { Snd.unlock(); if (G.state === 'menu' && I.armed && e.target === cv) startRun(); I.armed = false; release(); });
+addEventListener('pointercancel', release);
+for (const t of ['touchend', 'click']) addEventListener(t, () => Snd.unlock(), { passive: true });
+// Stop Safari from scrolling, zooming, or opening the text-selection magnifier.
+for (const t of ['touchstart', 'touchmove']) document.addEventListener(t, e => { if (!e.target.closest('button')) e.preventDefault(); }, { passive: false });
+for (const t of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(t, e => e.preventDefault());
+addEventListener('keydown', e => {
+  if (e.repeat) return;
+  const k = e.key;
+  if (k === ' ' || k === 'ArrowUp') {
+    if (e.target.tagName === 'BUTTON' && k === ' ') return;
+    e.preventDefault(); Snd.unlock();
+    if (G.state === 'menu') startRun(); else if (G.state === 'over') again(); else press();
+  } else if (k === 'ArrowDown') toggleGlide();
+  else if (k === 'Escape' || k === 'p') { if (G.state === 'play') pause(); else if (G.state === 'pause') resume(); }
+});
+addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'ArrowUp') release(); });
+
+/* ---------- 7. Sky, colors, weather ----------
+   Seven color sets, one per mood. The live colors are a blend of two. */
+const KEYS = ['top', 'up', 'mid', 'low', 'far', 'lit', 'mesa', 'dune', 'ridge', 'sandA', 'sandB', 'rim', 'fg', 'ink', 'rock', 'glow', 'sun'];
+const SETS = [
+  /* golden hour */ ['2c7088', '7fb3ae', 'f3cd92', 'ffe6ad', 'dca587', 'f2c495', 'c98370', 'b06458', '8a4a55', 'e58f4c', '7d3440', 'ffd793', '35152c', '2b1329', '6e3040', 'ffe9a8', 'fff6d8'],
+  /* clear noon  */ ['285a94', '4683b4', '80b2d0', 'bfdde2', '8db1c6', 'a6c6d3', '6f97b2', '547c9c', '3f6488', 'e59a64', '96503f', 'ffdcb0', '25323a', '1f1d2b', '6b4749', 'e2f6ff', 'ffffff'],
+  /* ember sun   */ ['3a1838', '862c3a', 'dc522c', 'ff9c3c', 'b64a32', 'd3603a', '8d392e', '672a29', '471e23', '5e2b22', '1b0c13', 'ffab5c', '11060b', '0f050b', '32151a', 'ffc63e', 'ffe95e'],
+  /* rose dusk   */ ['221a44', '5b2e66', 'bb4a76', 'ff9290', '8a4672', 'a85a7e', '6b3a68', '4e2d59', '382348', '6b3350', '1b112d', 'ffa6a4', '110a1d', '0e0817', '341c37', 'ff9f9c', 'ffe0d0'],
+  /* night       */ ['080a26', '141c4a', '29406f', '5677a6', '35507f', '45669a', '2b4270', '23365f', '1a294c', '2a4064', '0b1230', 'b9d6f5', '050818', '040613', '182444', '86a8e6', 'eef6ff'],
+  /* misty dawn  */ ['5a7ba5', '9aa6cb', 'dcbfcd', 'fce4d2', 'c0adc6', 'dcc6d2', 'ab9abc', '9a86ad', '7d6894', 'd9a498', '654a72', 'ffe9d6', '33254a', '271a38', '62496f', 'ffe6c4', 'fff5df'],
+  /* green rain  */ ['0c484e', '1a7067', '3c9c81', '88d2aa', '4c9984', '5caa91', '377f71', '28655c', '1c4d4c', '2b5850', '0a2226', 'abefca', '06181a', '051416', '183b3b', '9dffc4', 'd9ffe4']
+].map(s => { const f = new Float32Array(KEYS.length * 3); s.forEach((h, i) => { const n = parseInt(h, 16); f[i * 3] = n >> 16; f[i * 3 + 1] = n >> 8 & 255; f[i * 3 + 2] = n & 255; }); return f; });
+const C = {}, live = new Float32Array(KEYS.length * 3), grad = {};
+const rgba = (k, a) => { const i = KEYS.indexOf(k) * 3; return 'rgba(' + (live[i] | 0) + ',' + (live[i + 1] | 0) + ',' + (live[i + 2] | 0) + ',' + a + ')'; };
+// Where the sun and moon sit, and how starry, misty and rainy each mood is (same order as above).
+const SUNX = [.66, .58, .68, .72, .3, .3, .46], SUNY = [.44, .64, .13, -.05, -.4, .14, .6], MOONX = [.9, .9, .2, .32, .66, .84, .95], MOONY = [-.3, -.3, -.3, .42, .64, .1, -.3],
+  STAR = [0, 0, .06, .5, 1, .1, 0], MIST = [.2, .25, .2, .45, .25, .8, .7], RAIN = [0, 0, 0, 0, 0, 0, 1];
+const S = { slow: 1, p: 0, q: 1, m: 0, sx: 0, sy: 0, mx: 0, my: 0, star: 0, mist: 0, rain: 0, storm: 0, stormT: 38, stormOn: 0, colorT: 0, shoot: 0, shootT: 3, shX: 0, shY: 0 };
+function paintSky() {                                           // rebuild colors and gradients ~8 times a second, not every frame
+  const a = SETS[S.p], b = SETS[S.q];
+  for (let i = 0; i < live.length; i++) live[i] = lerp(a[i], b[i], S.m);
+  for (const k of KEYS) C[k] = rgba(k, 1);
+  const g = (y0, y1, ...st) => { const o = ctx.createLinearGradient(0, y0, 0, y1); for (let i = 0; i < st.length; i += 2) o.addColorStop(st[i], st[i + 1]); return o; };
+  const h = V.hor, u = V.bg;
+  grad.sky = g(0, h + 20 * u, 0, C.top, .34, C.up, .68, C.mid, 1, C.low);
+  grad.far = g(h - 170 * u, h + 10 * u, 0, C.far, 1, C.low);
+  grad.lit = g(h - 170 * u, h + 10 * u, 0, C.lit, 1, C.low);
+  grad.mesa = g(h - 90 * u, h + 40 * u, 0, C.mesa, 1, C.far);
+  grad.dune = g(h - 40 * u, h + 80 * u, 0, C.dune, 1, C.mesa);
+  grad.ridge = g(h - 10 * u, h + 150 * u, 0, C.ridge, 1, C.dune);
+  grad.sand = g(V.h * .42, V.h * 1.08, 0, C.sandA, 1, C.sandB);
+  grad.wall = g(V.h * .5, V.h, 0, C.rock, 1, C.fg);
+  grad.mist = g(h - 120 * u, h + 170 * u, 0, rgba('low', 0), .55, rgba('low', .8), 1, rgba('low', 0));
+  grad.fog = g(V.h * .62, V.h * 1.2, 0, rgba('low', 0), 1, rgba('low', .5));
+  grad.storm = g(0, V.h, 0, rgba('sandA', .25), .6, rgba('sandA', .62), 1, rgba('sandA', .35));
+  C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba('mid', .78);
+}
+function stepSky(dt) {
+  const ph = G.sky / TUNE.phaseMeters % SETS.length, p = Math.floor(ph), q = (p + 1) % SETS.length, m = smooth((ph - p - .25) / .75);
+  S.p = p; S.q = q; S.m = m;
+  S.sx = lerp(SUNX[p], SUNX[q], m); S.sy = lerp(SUNY[p], SUNY[q], m); S.mx = lerp(MOONX[p], MOONX[q], m); S.my = lerp(MOONY[p], MOONY[q], m);
+  S.star = lerp(STAR[p], STAR[q], m); S.mist = lerp(MIST[p], MIST[q], m); S.rain = lerp(RAIN[p], RAIN[q], m); if (S.rain > .05) S.stormOn = 0;
+  if (G.state === 'play') { S.stormT -= dt; if (S.stormT < 0) { S.stormOn = S.stormOn ? 0 : 1; S.stormT = S.stormOn ? rand(12, 18) : rand(45, 80); } }
+  S.storm += (S.stormOn - S.storm) * Math.min(1, .45 * dt);
+  S.shootT -= dt; if (S.shootT < 0) { S.shootT = rand(3, 9); if (S.star > .6) { S.shoot = 1; S.shX = rand(.25, .95); S.shY = rand(.06, .4); } }
+  S.shoot = Math.max(0, S.shoot - dt * 1.3);
+  if ((S.colorT -= dt) < 0) { S.colorT = .12; paintSky(); }
+}
+
+/* ---------- 8. Drawing ---------- */
+const V = { W: 0, H: 0, w: 0, h: 0, k: 1, dpr: 1, cap: 2, hor: 0, bg: 1, ax: .27, ay: .6 };  // view size in world units, k = screen pixels per unit
+const cam = { x: 0, y: 0, z: 1, fy: 0, lead: 0, vz: 0, vfy: 0, vlead: 0 };
+// The slow-moving sky (gradient, stars, sun, moon) is painted small to a hidden canvas every 6th frame
+// and copied the rest of the time. That is the biggest saving per frame.
+const skyCv = document.createElement('canvas'), skyCx = skyCv.getContext('2d', { alpha: false }); let skyN = 0;
+const grain = (() => { const o = document.createElement('canvas'); o.width = o.height = 128; const x = o.getContext('2d'), d = x.createImageData(128, 128); for (let i = 0; i < d.data.length; i += 4) { d.data[i] = d.data[i + 1] = d.data[i + 2] = Math.random() * 255; d.data[i + 3] = 9; } x.putImageData(d, 0, 0); return skyCx.createPattern(o, 'repeat'); })();
+const stage = $('stage'); let turned = false;
+function resize() {
+  // Upright phone: turn the stage a quarter turn. If the phone itself rotates the page, no turn is needed.
+  const bw = document.body.clientWidth || innerWidth, bh = document.body.clientHeight || innerHeight;
+  turned = bh > bw && matchMedia('(pointer: coarse)').matches;
+  stage.style.width = (turned ? bh : bw) + 'px'; stage.style.height = (turned ? bw : bh) + 'px';
+  stage.style.transform = turned ? 'translateX(' + bw + 'px) rotate(90deg)' : 'none';
+  stage.classList.toggle('turned', turned); stage.classList.toggle('short', (turned ? bw : bh) < 480);
+  V.W = cv.clientWidth || innerWidth; V.H = cv.clientHeight || innerHeight;
+  V.dpr = Math.min(window.devicePixelRatio || 1, V.cap);        // capped at 2: a 3x screen would mean over double the pixels
+  cv.width = Math.round(V.W * V.dpr); cv.height = Math.round(V.H * V.dpr);
+  const s = Math.min(V.W / 640, V.H / 610); V.k = s * V.dpr; V.w = V.W / s; V.h = V.H / s;
+  const tall = V.h > V.w; V.ax = .25; V.ay = tall ? .62 : .555; V.hor = V.h * (tall ? .6 : .6); V.bg = clamp(V.h / 500, 1, 1.9);
+  skyCv.width = Math.ceil(cv.width / 2); skyCv.height = Math.ceil(cv.height / 2); skyN = 0;
+  paintSky();
+}
+// Soft round glows are drawn once into small hidden canvases, then stamped. (Canvas shadows are slow on iPhones.)
+function glow(r, g, b) {
+  const o = document.createElement('canvas'); o.width = o.height = 128; const x = o.getContext('2d'), q = x.createRadialGradient(64, 64, 0, 64, 64, 64), s = 'rgba(' + r + ',' + g + ',' + b + ',';
+  q.addColorStop(0, s + '1)'); q.addColorStop(.25, s + '.55)'); q.addColorStop(.6, s + '.14)'); q.addColorStop(1, s + '0)'); x.fillStyle = q; x.fillRect(0, 0, 128, 128); return o;
+}
+const glowSun = glow(255, 226, 165), glowMoon = glow(190, 222, 250), glowEmber = glow(255, 178, 82);
+const stamp = (img, x, y, r, a) => { ctx.globalAlpha = a; ctx.drawImage(img, x - r, y - r, r * 2, r * 2); ctx.globalAlpha = 1; };
+const dot = (x, y, r) => { ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill(); };
+
+function drawSky() {
+  ctx.fillStyle = grad.sky; ctx.fillRect(0, 0, V.w, V.h);
+  const h = V.hor, u = V.bg;
+  if (S.star > .02) {
+    ctx.fillStyle = '#fff';
+    const n = V.h > V.w ? 150 : 110;
+    for (let i = 0; i < n; i++) {
+      const y = Math.pow(hash(i, 21), 1.25) * h * .95, x = (hash(i, 22) * V.w * 1.05 - cam.x * .004 % (V.w * 1.05) + V.w * 1.05) % (V.w * 1.05), b = hash(i, 23), z = (b > .93 ? 2.6 : 1.1 + b * .8);
+      ctx.globalAlpha = S.star * (.35 + .65 * b) * (.75 + .25 * Math.sin(G.time * (1 + b * 2) + i)) * (1 - y / h * .7);
+      ctx.fillRect(x, y, z, z);
+    }
+    ctx.globalAlpha = 1;
+  }
+  const sy = h - S.sy * h, my = h - S.my * h, r = 44 * u, sx = S.sx * V.w, day = clamp(1.25 - S.star, .0, 1);
+  if (S.sy > -.35 && day > 0) {                                 // light pours out of the sun and tints the whole sky
+    const R0 = Math.max(V.w * .62, 430 * u), q = ctx.createRadialGradient(sx, sy, 0, sx, sy, R0);
+    q.addColorStop(0, rgba('glow', .95)); q.addColorStop(.1, rgba('glow', .78)); q.addColorStop(.28, rgba('glow', .42)); q.addColorStop(.58, rgba('glow', .14)); q.addColorStop(1, rgba('glow', 0));
+    ctx.globalAlpha = day; ctx.fillStyle = q; ctx.fillRect(0, 0, V.w, V.h); ctx.globalAlpha = 1;
+  }
+  if (S.my > -.2) {
+    const x = S.mx * V.w, a = clamp(S.star * 1.6, 0, 1); stamp(glowMoon, x, my, r * 6, .42 * a); stamp(glowMoon, x, my, r * 2.4, .4 * a);
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.fillStyle = grain; ctx.fillRect(0, 0, skyCv.width, skyCv.height);   // faint grain hides color banding
+}
+function drawSkyLive() {
+  const h = V.hor, u = V.bg, r = 44 * u;
+  if (S.sy > -.35 && S.star < 1) { ctx.globalAlpha = clamp(1.25 - S.star, 0, 1); ctx.fillStyle = C.sun; dot(S.sx * V.w, h - S.sy * h, r * 1.12); ctx.globalAlpha = 1; }
+  if (S.my > -.2 && S.star > .02) {
+    const x = S.mx * V.w, my = h - S.my * h, a = clamp(S.star * 1.6, 0, 1);
+    ctx.globalAlpha = a; ctx.fillStyle = '#eef6ff'; ctx.beginPath();     // crescent: outer arc, then a bigger arc back
+    ctx.arc(x, my, r * .6, -PI * .42, PI * .72, false); ctx.arc(x - r * .24, my - r * .1, r * .535, PI * .6, -PI * .36, true); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  {
+    if (S.shoot > 0) {
+      const t = 1 - S.shoot, x = S.shX * V.w - t * 260, y = S.shY * h + t * 120;
+      ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+      for (let i = 0; i < 4; i++) { ctx.globalAlpha = Math.sin(t * PI) * (1 - i * .24); ctx.beginPath(); ctx.moveTo(x + i * 24, y - i * 11); ctx.lineTo(x + i * 24 + 24, y - i * 11 - 11); ctx.stroke(); }
+      ctx.globalAlpha = 1;
+    }
+  }
+  // thin flat clouds
+  ctx.fillStyle = C.low;
+  for (let i = 0; i < 6; i++) {
+    const L = V.w + 700, x = ((hash(i, 31) * L - cam.x * (.012 + i * .002) - G.time * 3) % L + L) % L - 350, y = h * (.26 + hash(i, 32) * .5), w = (110 + hash(i, 33) * 150) * u * .8;
+    ctx.globalAlpha = .1 + hash(i, 34) * .16; ctx.beginPath();
+    ctx.ellipse(x, y, w, 5 * u, 0, 0, TAU); ctx.ellipse(x + w * .3, y - 6 * u, w * .5, 5 * u, 0, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  // little balloons far away
+  ctx.fillStyle = C.mesa; ctx.globalAlpha = .85;
+  for (let i = 0; i < 4; i++) {
+    const L = V.w + 260, x = ((hash(i, 101) * .25 + i * .25) * L - cam.x * (.016 + i * .005) - G.time * 2) % L, X = (x + L) % L - 130, y = h * (.3 + hash(i, 102) * .42) + Math.sin(G.time * .5 + i * 2) * 5, b = (8 + hash(i, 103) * 7) * u;
+    ctx.beginPath(); ctx.arc(X, y, b, PI * .93, PI * .07); ctx.quadraticCurveTo(X + b * .8, y + b * .8, X + b * .22, y + b * 1.35); ctx.lineTo(X - b * .22, y + b * 1.35); ctx.quadraticCurveTo(X - b * .8, y + b * .8, X - b * .98, y + b * .2); ctx.fill(); ctx.fillRect(X - b * .2, y + b * 1.6, b * .4, b * .32);
+  }
+  ctx.globalAlpha = 1;
+  // a few birds, only while it is light
+  if (S.star < .6) {
+    const L = V.w + 900, bx = V.w + 200 - (G.time * 26 + cam.x * .02) % L, by = h * .42 + Math.sin(G.time * .3) * 14;
+    ctx.strokeStyle = C.ridge; ctx.lineWidth = 1.7 * u; ctx.lineCap = 'round'; ctx.globalAlpha = .65 * (1 - S.star); ctx.beginPath();
+    for (let i = 0; i < 6; i++) { const x = bx + ((i + 1) >> 1) * 21 * u + hash(i, 36) * 8, y = by + (i & 1 ? -1 : 1) * ((i + 1) >> 1) * 9 * u, f = Math.sin(G.time * 6 + i * 1.3) * 3.4 * u, w = 7 * u; ctx.moveTo(x - w, y - f - 1); ctx.quadraticCurveTo(x - w * .4, y - f * .3 - 2, x, y); ctx.quadraticCurveTo(x + w * .4, y - f * .3 - 2, x + w, y - f - 1); }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+}
+// Pyramids, mesas, spires and arches. Each slot along the horizon picks its own from its number.
+function drawFar() {
+  const u = V.bg, W = 300 * u, off = cam.x * .035, y = V.hor + 12 * u, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1;
+  for (let pass = 0; pass < 2; pass++) {                        // pass 0: shapes, pass 1: their sunlit sides
+    ctx.fillStyle = pass ? grad.lit : grad.far; ctx.beginPath();
+    for (let c = c0; c <= c1; c++) {
+      const k = hash(c, 41), x = c * W - off + hash(c, 42) * W * .4, s = (.7 + hash(c, 43) * .75) * u;
+      if (k < .38) {
+        const w = 118 * s, t = 122 * s;
+        if (!pass) { ctx.moveTo(x - w, y); ctx.lineTo(x, y - t); ctx.lineTo(x + w, y); ctx.moveTo(x + w * .5, y); ctx.lineTo(x + w * 1.15, y - t * .52); ctx.lineTo(x + w * 1.8, y); }
+        else { ctx.moveTo(x, y - t); ctx.lineTo(x + w, y); ctx.lineTo(x + w * .26, y); ctx.closePath(); ctx.moveTo(x + w * 1.15, y - t * .52); ctx.lineTo(x + w * 1.8, y); ctx.lineTo(x + w * 1.3, y); ctx.closePath(); }
+      } else if (k < .78) {
+        const w = 74 * s, t = 104 * s;
+        if (!pass) { ctx.moveTo(x - w * 1.5, y); ctx.lineTo(x - w * 1.02, y - t * .42); ctx.lineTo(x - w * .92, y - t * .46); ctx.lineTo(x - w * .82, y - t * .97); ctx.lineTo(x - w * .3, y - t); ctx.lineTo(x + w * .72, y - t * .95); ctx.lineTo(x + w * .86, y - t * .5); ctx.lineTo(x + w * 1.02, y - t * .44); ctx.lineTo(x + w * 1.6, y); }
+        else { ctx.moveTo(x + w * .34, y - t * .97); ctx.lineTo(x + w * .72, y - t * .95); ctx.lineTo(x + w * .86, y - t * .5); ctx.lineTo(x + w * 1.02, y - t * .44); ctx.lineTo(x + w * 1.6, y); ctx.lineTo(x + w * .62, y); ctx.closePath(); }
+      } else if (!pass) {
+        const w = 60 * s, t = 118 * s;                          // natural rock arch
+        ctx.moveTo(x - w * 1.3, y); ctx.lineTo(x - w * .95, y - t * .78); ctx.quadraticCurveTo(x - w * .2, y - t * 1.08, x + w * .75, y - t * .8); ctx.lineTo(x + w * 1.15, y);
+        ctx.lineTo(x + w * .62, y); ctx.quadraticCurveTo(x + w * .5, y - t * .62, x - w * .1, y - t * .62); ctx.quadraticCurveTo(x - w * .62, y - t * .6, x - w * .66, y); ctx.closePath();
+      }
+    }
+    ctx.fill();
+  }
+}
+function ridgeAt(p, sd) {
+  const n = noise(p, sd) + .35 * noise(p * 2.7, sd + 1), crest = 1 - Math.abs(noise(p * .8, sd + 2));
+  return .5 * n + .8 * crest * crest;                           // crest term gives dunes their sharp tops
+}
+function palm(x, y, s, lean) {
+  const tx = x + lean * s, ty = y - 50 * s, b = Math.sin(G.time * 1.3 + x * .01) * 2 * s;
+  ctx.lineWidth = 3.4 * s; ctx.beginPath(); ctx.moveTo(x, y + 8 * s); ctx.quadraticCurveTo(x + lean * .1 * s, y - 28 * s, tx, ty); ctx.stroke();
+  ctx.beginPath();
+  for (let i = 0; i < 7; i++) { const a = -PI + (i + .5) / 7 * PI * 1.0, X = tx + Math.cos(a) * 27 * s + b, Y = ty + Math.sin(a) * 11 * s + 11 * s, cx = tx + Math.cos(a) * 16 * s, cy = ty + Math.sin(a) * 19 * s - 2 * s; ctx.moveTo(tx, ty); ctx.quadraticCurveTo(cx, cy, X, Y); ctx.quadraticCurveTo(cx, cy + 6.5 * s, tx, ty + 2 * s); }
+  ctx.fill();
+}
+function acacia(x, y, s) {                                      // a bent trunk under flat layers of leaves
+  const b = Math.sin(G.time * 1.1 + x * .01) * 1.5 * s;
+  ctx.lineWidth = 5 * s; ctx.beginPath(); ctx.moveTo(x, y + 8 * s); ctx.quadraticCurveTo(x - 9 * s, y - 18 * s, x + 3 * s, y - 36 * s); ctx.stroke();
+  ctx.lineWidth = 3 * s; ctx.beginPath(); ctx.moveTo(x - 3 * s, y - 20 * s); ctx.lineTo(x - 20 * s, y - 41 * s); ctx.moveTo(x + 2 * s, y - 32 * s); ctx.lineTo(x + 20 * s, y - 50 * s); ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(x - 21 * s + b, y - 44 * s, 23 * s, 8 * s, -.06, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(x + 17 * s + b, y - 54 * s, 30 * s, 9.5 * s, .05, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(x - 3 * s + b, y - 61 * s, 20 * s, 8 * s, 0, 0, TAU); ctx.fill();
+}
+// Palms, tents and broken columns standing on a background dune.
+function drawCamps(par, base, amp, wave, sd, color) {
+  const W = 390 * V.bg, off = cam.x * par, u = V.bg, c1 = Math.ceil((off + V.w) / W) + 1;
+  ctx.fillStyle = ctx.strokeStyle = color; ctx.lineCap = 'round';
+  for (let c = Math.floor(off / W) - 1; c <= c1; c++) {
+    const k = hash(c, 45), wx = c * W + hash(c, 46) * W * .6, x = wx - off, at = d => base - amp * ridgeAt((wx + d) / wave, sd), s = (.62 + hash(c, 47) * .3) * u;
+    if (k < .42) { palm(x, at(0), s, 13); palm(x + 24 * s, at(24 * s), s * .78, -9); if (k < .2) palm(x - 30 * s, at(-30 * s), s * .64, 8); }
+    else if (k < .62) for (let i = 0; i < 2; i++) { const X = x + i * 52 * s, y = at(i * 52 * s) + 5, t = s * (i ? .75 : 1); ctx.beginPath(); ctx.moveTo(X - 31 * t, y); ctx.quadraticCurveTo(X - 9 * t, y - 15 * t, X, y - 36 * t); ctx.quadraticCurveTo(X + 9 * t, y - 15 * t, X + 31 * t, y); ctx.fill(); ctx.lineWidth = 1.6 * t; ctx.beginPath(); ctx.moveTo(X, y - 30 * t); ctx.lineTo(X, y - 45 * t); ctx.stroke(); ctx.beginPath(); ctx.moveTo(X, y - 45 * t); ctx.lineTo(X - 11 * t, y - 41 * t); ctx.lineTo(X, y - 38 * t); ctx.fill(); }
+    else if (k < .82) for (let i = 0; i < 4; i++) { const X = x + i * 19 * s, y = at(i * 19 * s) + 8, t = (i === 2 ? 23 : 44 - i * 2) * s; ctx.fillRect(X, y - t, 7 * s, t); ctx.fillRect(X - 2 * s, y - t, 11 * s, 4 * s); if (!i) ctx.fillRect(X - 3 * s, y - t - 5 * s, 32 * s, 5 * s); }
+  }
+}
+function drawRidge(par, base, amp, wave, sd, fill, step) {      // one smooth band of dunes
+  const off = cam.x * par, i0 = Math.floor(off / step);
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(-step, V.h);
+  for (let i = i0 - 1, x; (x = i * step - off) < V.w + step * 2; i++) {
+    ctx.lineTo(x, base - amp * ridgeAt(i * step / wave, sd));
+  }
+  ctx.lineTo(V.w + step, V.h); ctx.fill();
+}
+function cactus(x, y, s, bend) {
+  ctx.lineWidth = 9 * s; ctx.beginPath(); ctx.moveTo(x, y + 6 * s); ctx.quadraticCurveTo(x, y - 30 * s, x + bend, y - 62 * s); ctx.stroke();
+  ctx.lineWidth = 6.5 * s; ctx.beginPath(); ctx.moveTo(x, y - 20 * s); ctx.quadraticCurveTo(x - 17 * s, y - 19 * s, x - 16 * s + bend * .6, y - 42 * s);
+  ctx.moveTo(x, y - 29 * s); ctx.quadraticCurveTo(x + 15 * s, y - 28 * s, x + 14 * s + bend * .7, y - 50 * s); ctx.stroke();
+}
+function grass(x, y, s, n, sway) {
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) { const a = (i / (n - 1) - .5) * 1.7, L = (24 + (i * 7 % 13)) * s, tx = x + Math.sin(a) * L + sway * s, ty = y - Math.cos(a) * L; ctx.moveTo(x + a * 5 * s - 1.6 * s, y + 4); ctx.quadraticCurveTo(x + a * 7 * s, y - L * .5, tx, ty); ctx.quadraticCurveTo(x + a * 7 * s + 2 * s, y - L * .5, x + a * 5 * s + 1.6 * s, y + 4); }
+  ctx.fill();
+}
+function drawBackground() {
+  if (skyN++ % 6 === 0) { const main = ctx; ctx = skyCx; ctx.setTransform(V.k / 2, 0, 0, V.k / 2, 0, 0); drawSky(); ctx = main; }
+  ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(skyCv, 0, 0, cv.width, cv.height); ctx.setTransform(V.k, 0, 0, V.k, 0, 0);
+  drawSkyLive();
+  const h = V.hor, u = V.bg;
+  ctx.globalAlpha = .5; drawRidge(.02, h - 34 * u, 70 * u, 190 * u, 46, grad.far, 16); ctx.globalAlpha = 1; drawFar();
+  drawRidge(.075, h + 6 * u, 40 * u, 250 * u, 51, grad.mesa, 16);
+  if (S.mist > .02) { ctx.globalAlpha = S.mist * .8; ctx.fillStyle = grad.mist; ctx.fillRect(0, h - 120 * u, V.w, 290 * u); ctx.globalAlpha = 1; }
+  drawRidge(.17, h + 36 * u, 52 * u, 330 * u, 61, grad.dune, 14);
+  drawCamps(.17, h + 36 * u, 52 * u, 330 * u, 61, C.dune);
+  ctx.fillStyle = C.low;                                        // long banks of haze sliding between the hills
+  for (let i = 0; i < 5; i++) {
+    const L = V.w + 900, x = ((hash(i, 131) * L - cam.x * (.2 + i * .012) - G.time * 9) % L + L) % L - 450, y = h + (52 + hash(i, 132) * 44) * u, w = (190 + hash(i, 133) * 200) * u;
+    ctx.globalAlpha = .1 + S.mist * .12; ctx.beginPath(); ctx.ellipse(x, y, w, 9 * u, 0, 0, TAU); ctx.ellipse(x + w * .25, y + 9 * u, w * .8, 10 * u, 0, 0, TAU); ctx.ellipse(x - w * .3, y + 5 * u, w * .6, 14 * u, 0, 0, TAU); ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  drawRidge(.36, h + 84 * u, 62 * u, 420 * u, 71, grad.ridge, 14);
+  if (S.mist > .3) { ctx.globalAlpha = (S.mist - .3) * .7; ctx.fillStyle = grad.mist; ctx.fillRect(0, h - 120 * u, V.w, 290 * u); ctx.globalAlpha = 1; }
+}
+
+// How far the sand dips below a water surface.
+function bed(i) {
+  if (cell[i & MASK] !== 3) return 0;
+  const x = i * STEP; for (const w of waters) if (w.on && x >= w.g0 && x <= w.g1) { const t = (x - w.g0) / (w.g1 - w.g0); return Math.pow(4 * t * (1 - t), .7) * 105; }
+  return 0;
+}
+function drawWater(x0, x1) {
+  for (const w of waters) {
+    if (!w.on || w.g1 < x0 || w.g0 > x1) continue;
+    const a = w.g0 - cam.x - 6, b = w.g1 - cam.x + 6, y = w.y - cam.y, W = b - a, t = G.time, wake = R.ground && !R.dead && cellAt(R.x) === 3 ? R.x - cam.x : -9999;
+    const wave = x => Math.sin(x * .045 + cam.x * .045 + t * 2.4) * 1.6 + (x < wake && x > wake - 190 ? Math.sin((wake - x) * .13 - t * 9) * 5 * (1 - (wake - x) / 190) : 0);
+    ctx.fillStyle = C.water; ctx.beginPath(); ctx.moveTo(a, y + 130); for (let x = a; x < b; x += 12) ctx.lineTo(x, y + wave(x)); ctx.lineTo(b, y); ctx.lineTo(b, y + 130); ctx.fill();
+    ctx.fillStyle = C.glint; ctx.beginPath();                    // broken reflections of the sky
+    for (let i = 0; i < 26; i++) { const d = 8 + hash(i, 111) * 76, m = W * .5, half = m * Math.sqrt(Math.max(0, 1 - d / 105)) - 24, x = a + m + (hash(i, 112) * 2 - 1) * half, l = (16 + hash(i, 113) * 46) * (.6 + .4 * Math.sin(t * 1.6 + i * 2)); if (half > 20) ctx.rect(x - l / 2, y + d, l, 2.2); }
+    ctx.fill();
+    ctx.strokeStyle = C.foam; ctx.lineWidth = 2.6; ctx.lineCap = 'round'; ctx.beginPath(); for (let x = a; x <= b; x += 12) { if (x === a) ctx.moveTo(x, y + wave(x)); else ctx.lineTo(x, y + wave(x)); } ctx.stroke();
+  }
+}
+function drawTerrain(x0, x1, bot) {
+  const i0 = Math.max(Math.floor(x0 / STEP) - 1, genI - RING + 4), i1 = Math.min(Math.ceil(x1 / STEP) + 1, genI - 1);
+  // sand body; the outline dives off-screen at each canyon edge
+  ctx.fillStyle = grad.sand; ctx.beginPath(); ctx.moveTo(i0 * STEP - cam.x, bot);
+  for (let i = i0; i <= i1; i++) {
+    const x = i * STEP - cam.x, y = hgt[i & MASK] - cam.y + bed(i), here = noSand(i), prev = noSand(i - 1);
+    if (here && prev && i > i0) continue;
+    if (!here && prev && i > i0) { ctx.lineTo(x + 26, bot); ctx.lineTo(x + 8, y + 190); ctx.lineTo(x + 16, y + 90); ctx.lineTo(x + 3, y + 34); }
+    ctx.lineTo(x, y);
+    if (here) { ctx.lineTo(x - 4, y + 40); ctx.lineTo(x - 15, y + 100); ctx.lineTo(x - 7, y + 200); ctx.lineTo(x - 24, bot); }
+  }
+  ctx.lineTo(i1 * STEP - cam.x, bot); ctx.fill();
+  // two darker bands deeper down give the sand some shape
+  ctx.fillStyle = C.shade;
+  for (let b = 0; b < 2; b++) {
+    ctx.beginPath(); let open = false, lx = 0;
+    for (let i = i0; i <= i1; i++) {
+      const x = i * STEP - cam.x, gap = noSand(i) || noSand(i - 1) || noSand(i - 2) || noSand(i + 1) || noSand(i + 2);
+      if (gap) { if (open) { ctx.lineTo(lx, bot); open = false; } continue; }
+      const y = hgt[i & MASK] - cam.y + bed(i) + (b ? 150 + 70 * noise(i / 38, 82) : 50 + 34 * noise(i / 24, 81));
+      if (!open) { ctx.moveTo(x, bot); open = true; }
+      ctx.lineTo(x, y); lx = x;
+    }
+    if (open) ctx.lineTo(lx, bot);
+    ctx.fill();
+  }
+  // soft light just under the surface, wind lines deeper down, and a few glints
+  ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+  for (let b = 0; b < 5; b++) {
+    ctx.strokeStyle = b < 2 ? C.soft : C.line; ctx.lineWidth = b === 0 ? 30 : b === 1 ? 14 : 1.5; ctx.beginPath(); let pen = false;
+    for (let i = i0; i < i1; i++) {
+      const n = b < 2 ? 1 : noise(i / 13, 84 + b), gap = noSand(i - 1) || noSand(i) || noSand(i + 1) || cell[i & MASK] === 3;
+      if (gap || n < .05) { pen = false; continue; }
+      const x = i * STEP - cam.x, y = hgt[i & MASK] - cam.y + (b === 0 ? 15 : b === 1 ? 7 : 22 + (b - 2) * 44 + 16 * noise(i / 21, 88 + b));
+      if (pen) ctx.lineTo(x, y); else { ctx.moveTo(x, y); pen = true; }
+    }
+    ctx.stroke();
+  }
+  ctx.fillStyle = C.rim;
+  for (let i = i0; i < i1; i++) if (hash(i, 55) > .8 && !cell[i & MASK]) { const a = Math.sin(G.time * 2.2 + i * 1.7 + cam.x * .012); if (a > .2) { ctx.globalAlpha = a * .7; ctx.fillRect(i * STEP - cam.x, hgt[i & MASK] - cam.y + 7 + hash(i, 56) * 44, 2.2, 2.2); } }
+  ctx.globalAlpha = 1;
+  // bright edge, then the groove your board has cut
+  ctx.lineJoin = 'round'; ctx.lineCap = 'butt';
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.strokeStyle = pass ? C.groove : C.rim; ctx.lineWidth = pass ? 3 : 3.4; ctx.beginPath(); let pen = false;
+    for (let i = i0; i < i1; i++) {
+      if (cell[i & MASK] || (pass && !carve[i & MASK])) { pen = false; continue; }
+      const x = i * STEP - cam.x, y = hgt[i & MASK] - cam.y + (pass ? 3 : 1);
+      if (!pen) { ctx.moveTo(x, y); pen = true; }
+      ctx.lineTo(x + STEP, hgt[(i + 1) & MASK] - cam.y + (pass ? 3 : 1));
+    }
+    ctx.stroke();
+  }
+}
+function drawCanyons(x0, x1, bot) {
+  for (const c of canyons) {
+    if (!c.on || c.g1 < x0 - 60 || c.g0 > x1 + 60) continue;
+    const a = c.g0 - cam.x, b = c.g1 - cam.x, ya = c.y0 - cam.y, yb = c.y1 - cam.y, w = b - a;
+    ctx.fillStyle = grad.wall; ctx.beginPath(); ctx.moveTo(a - 30, bot); ctx.lineTo(a - 30, ya + 90);  // back wall of the canyon
+    ctx.lineTo(a + w * .16, ya + 96); ctx.lineTo(a + w * .24, ya + 168); ctx.lineTo(a + w * .5, ya + 205); ctx.lineTo(a + w * .74, yb + 172); ctx.lineTo(a + w * .84, yb + 104); ctx.lineTo(b + 30, yb + 92); ctx.lineTo(b + 30, bot); ctx.fill();
+    ctx.fillStyle = grad.fog; ctx.fill();   // mist in the depths
+  }
+}
+function drawBridge(c) {
+  const n = Math.round((c.g1 - c.g0) / 14), w = (c.g1 - c.g0) / n, fallOn = !peaceful() && !R.dead;
+  ctx.fillStyle = C.ink;
+  for (let i = 0; i < n; i++) {                                 // planks drop once you are well past them
+    const x = c.g0 + (i + .5) * w, y = heightAt(x), late = fallOn ? Math.max(0, (R.x - x - 130) / 420) : 0;
+    if (late > 1.2) continue;
+    const s = slopeAt(x); ctx.save(); ctx.translate(x - cam.x, y - cam.y + 900 * late * late); ctx.rotate(Math.atan(s) + late * (i % 2 ? 3 : -2)); ctx.fillRect(-w * .44, 0, w * .88, 5); ctx.restore();
+  }
+  ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath();
+  for (let i = 0; i <= n; i += 2) { const x = c.g0 + i * w, y = heightAt(x) - cam.y; if (i) ctx.lineTo(x - cam.x, y - 25 + 9 * Math.sin(i / n * PI)); else ctx.moveTo(x - cam.x, y - 25); }
+  ctx.stroke(); ctx.lineWidth = 1.2; ctx.beginPath();
+  for (let i = 2; i < n; i += 4) { const x = c.g0 + i * w, y = heightAt(x) - cam.y; ctx.moveTo(x - cam.x, y); ctx.lineTo(x - cam.x, y - 25 + 9 * Math.sin(i / n * PI)); }
+  ctx.stroke(); ctx.lineWidth = 5; ctx.beginPath();
+  ctx.moveTo(c.g0 - cam.x, c.y0 - cam.y + 20); ctx.lineTo(c.g0 - cam.x, c.y0 - cam.y - 30); ctx.moveTo(c.g1 - cam.x, c.y1 - cam.y + 20); ctx.lineTo(c.g1 - cam.x, c.y1 - cam.y - 30); ctx.stroke();
+}
+const balloonY = o => o.y + Math.sin(G.time * 1.1 + o.x) * 5 + (o.hit > 0 ? Math.sin(o.hit * PI) * 16 : 0);
+const CLOTH = [['#d9543f', '#f6c667'], ['#1f7a86', '#f4e3bf'], ['#8c3a6b', '#f29a5c']];
+function drawBalloon(o) {
+  const x = o.x - cam.x, y = balloonY(o) - cam.y, sq = o.hit > 0 ? Math.sin(o.hit * PI) * .1 : 0, r = o.r, c = CLOTH[o.c];
+  ctx.save(); ctx.translate(x, y); ctx.scale(1 + sq, 1 - sq);
+  const skin = w => { ctx.moveTo(0, -r); ctx.bezierCurveTo(w * 1.32, -r, w * 1.28, r * .42, w * .2, r * 1.22); ctx.lineTo(-w * .2, r * 1.22); ctx.bezierCurveTo(-w * 1.28, r * .42, -w * 1.32, -r, 0, -r); };
+  for (let k = 0; k < 4; k++) { ctx.fillStyle = c[k & 1]; ctx.beginPath(); skin(r * [1, .74, .46, .17][k]); ctx.fill(); }
+  ctx.globalAlpha = .34; ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(0, -r); ctx.bezierCurveTo(-r * 1.32, -r, -r * 1.28, r * .42, -r * .2, r * 1.22); ctx.lineTo(r * .05, r * 1.22); ctx.bezierCurveTo(-r * .55, r * .4, -r * .62, -r * .6, 0, -r); ctx.fill(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * .2, r * 1.22); ctx.lineTo(-r * .15, r * 1.55); ctx.moveTo(r * .2, r * 1.22); ctx.lineTo(r * .15, r * 1.55); ctx.stroke();
+  ctx.fillRect(-r * .19, r * 1.53, r * .38, r * .28); stamp(glowEmber, 0, r * 1.3, r * (.62 + .1 * Math.sin(G.time * 11 + o.x)), .85); ctx.restore();
+}
+const FLAGC = ['#e4573d', '#f7c55b', '#2b8c94', '#f3ead6'];
+function drawFlags(f, x0, x1) {
+  ctx.strokeStyle = C.ink; ctx.lineCap = 'round';
+  ctx.lineWidth = 4; ctx.beginPath();
+  for (let i = 0; i <= f.n; i++) { const x = f.x + i * f.len, y = f.y + f.drop * i * f.len; if (x < x0 - 20 || x > x1 + 20) continue; ctx.moveTo(x - cam.x, y - cam.y - 10); ctx.lineTo(x - cam.x, heightAt(x) - cam.y + 6); }
+  ctx.stroke();
+  const a = Math.max(0, Math.floor((x0 - f.x) / 12)), b = Math.min(f.len * f.n / 12, Math.ceil((x1 - f.x) / 12));
+  ctx.lineWidth = 2; ctx.beginPath();
+  for (let i = a; i <= b; i++) { const x = f.x + i * 12, y = wireY(f, Math.min(x, f.x + f.len * f.n - .01)); if (i === a) ctx.moveTo(x - cam.x, y - cam.y); else ctx.lineTo(x - cam.x, y - cam.y); }
+  ctx.stroke();
+  for (let k = 0; k < 4; k++) {                                 // one path per color = fewer draw calls
+    ctx.fillStyle = FLAGC[k]; ctx.beginPath();
+    for (let i = Math.floor(f.x + a * 12 - f.x) / 24 | 0; i < f.len * f.n / 24; i++) {
+      if (i % 4 !== k) continue; const x = f.x + i * 24 + 4; if (x > x1) break;
+      const y = wireY(f, x) - cam.y, s = Math.sin(G.time * 5 + i * .9) * 3.5; ctx.moveTo(x - cam.x, y); ctx.lineTo(x + 15 - cam.x, wireY(f, x + 15) - cam.y); ctx.lineTo(x + 7 + s - cam.x, y + 17);
+    }
+    ctx.fill();
+  }
+}
+function drawRock(o) {
+  const x = o.x - cam.x, y = o.y - cam.y, r = o.r;
+  ctx.fillStyle = C.rock; ctx.beginPath(); ctx.moveTo(x - r * 1.35, y + 9);
+  for (let i = 0; i < 6; i++) { const a = PI + i / 5 * PI, q = r * (.88 + hash(i, o.s) * .3); ctx.lineTo(x + Math.cos(a) * q * 1.2, y + Math.sin(a) * q * 1.1); }
+  ctx.lineTo(x + r * 1.35, y + 9); ctx.fill();
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.beginPath();
+  for (let i = 2; i < 5; i++) { const a = PI + i / 5 * PI, q = r * (.88 + hash(i, o.s) * .3) - 1; const X = x + Math.cos(a) * q * 1.2, Y = y + Math.sin(a) * q * 1.1; if (i === 2) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
+  ctx.stroke();
+}
+function drawParticles() {
+  for (let k = 0; k < 5; k++) {
+    ctx.fillStyle = k === 4 ? C.foam : k === 0 || k === 3 ? C.dust : k === 1 ? '#ffd27a' : C.rock;
+    for (let i = 0; i < PN; i++) {
+      if (pT[i] <= 0 || pK[i] !== k) continue;
+      const a = pT[i] / pL[i], s = pS[i] * (k === 0 ? 1.7 - a * .7 : 1);
+      const x = pX[i] + pBase - cam.x, y = pY[i] + pBase * DROP - cam.y;
+      ctx.globalAlpha = k === 2 ? Math.min(1, a * 2) : k === 3 ? Math.sin(a * PI) * .45 : k === 4 ? Math.min(1, a * 1.6) * .85 : a * (k ? 1 : .7);
+      if (k === 2) ctx.fillRect(x - s / 2, y - s / 2, s, s); else { ctx.beginPath(); ctx.arc(x, y, s * .6, 0, TAU); ctx.fill(); }
+    }
+  }
+  ctx.globalAlpha = 1;
+}
+function drawTrail() {
+  let n0 = 0; while (n0 < TN && tA[(tHead - n0 + TN) % TN] <= 0) n0++;
+  let n1 = n0; while (n1 < TN - 1 && tA[(tHead - n1 + TN) % TN] > 0) n1++;
+  const len = n1 - n0;
+  if (len > 2) for (let pass = 0; pass < 2; pass++) {           // one smooth ribbon that narrows to a point
+    ctx.fillStyle = pass ? '#fff0c4' : '#ffb45e'; ctx.globalAlpha = (pass ? .75 : .38) * Math.min(1, tA[(tHead - n0 + TN) % TN] * 1.6); ctx.beginPath();
+    for (let sd = 0; sd < 2; sd++) for (let q = 0; q < len; q++) {
+      const n = n0 + (sd ? len - 1 - q : q), i = (tHead - n + TN) % TN, a = (tHead - Math.max(n0, n - 1) + TN) % TN, b = (tHead - Math.min(n1 - 1, n + 1) + TN) % TN;
+      const dx = tX[b] - tX[a], dy = tY[b] - tY[a], d = Math.hypot(dx, dy) || 1, w = (pass ? 1.3 : 4.4) * (1 - (n - n0) / len) * (sd ? 1 : -1), x = tX[i] - dy / d * w - cam.x, y = tY[i] + dx / d * w - cam.y;
+      if (!sd && !q) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.fill();
+  }
+  ctx.globalAlpha = 1;
+  if (R.boost > 0 && !R.dead) stamp(glowEmber, R.x - cam.x, R.y - 13 - cam.y, 44, Math.min(.55, R.boost));
+}
+function drawScarf() {
+  // walk down one side of the ribbon and back up the other
+  const W = i => 1.75 * (1 - i / SN * .6);
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.fillStyle = pass ? '#ffb35c' : (R.boost > 0 ? '#ff7d4d' : '#ee5a43'); ctx.beginPath();
+    for (let s = 0; s < 2; s++) for (let q = 0; q < SN; q++) {
+      const i = s ? SN - 1 - q : q, a = Math.max(0, i - 1), b = Math.min(SN - 1, i + 1), dx = sX[b] - sX[a], dy = sY[b] - sY[a], d = Math.hypot(dx, dy) || 1;
+      const w = pass ? (s ? 1 : -.1) * W(i) * .95 : (s ? 1 : -1) * W(i), x = sX[i] - dy / d * w - cam.x, y = sY[i] + dx / d * w - cam.y;
+      if (!s && !q) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+    }
+    ctx.fill();
+  }
+}
+function drawBoard() {
+  ctx.lineWidth = 4.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-26, -5.5); ctx.quadraticCurveTo(-22, -2.2, -16, -2.2); ctx.lineTo(18, -2.2); ctx.quadraticCurveTo(25, -2.4, 30, -8); ctx.stroke();
+}
+function limb(x0, y0, x1, y1, x2, y2, w) { ctx.lineWidth = w; ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
+function drawRider() {
+  ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineJoin = 'round';
+  if (R.dead) { ctx.save(); ctx.translate(R.bx - cam.x, R.by - cam.y); ctx.scale(BODY, BODY); ctx.rotate(R.ba); drawBoard(); ctx.restore(); }
+  ctx.save(); ctx.translate(R.x - cam.x, R.y - cam.y); ctx.scale(BODY, BODY);
+  const t = R.tuck, g = R.wing, c = clamp(R.crouch + t * .9, -.4, 1.3);
+  if (R.dead) { ctx.translate(0, -14); ctx.rotate(R.show); ctx.translate(0, 18); } else { ctx.rotate(R.show); drawBoard(); }
+  const hy = -23 + c * 8 + g * 4, hx = -3 - c * 3 - g * 4, sx = 3 + c * 4 + g * 9, sy = -39 + c * 11 + g * 14, sway = Math.sin(G.time * 3) * 1.2;
+  if (g > .05) {                                                // wing panels
+    ctx.fillStyle = '#d64a3a'; ctx.beginPath(); ctx.moveTo(sx + 2, sy); ctx.quadraticCurveTo(sx - 12, sy - 26 * g, sx - 34 * g - 4, sy - 24 * g + sway); ctx.quadraticCurveTo(hx - 16, hy - 8, hx - 4, hy + 8); ctx.quadraticCurveTo(sx + 6, hy + 12, sx + 30 * g, sy + 17 * g - sway); ctx.closePath(); ctx.fill(); ctx.lineWidth = 2; ctx.stroke(); ctx.fillStyle = C.ink;
+  }
+  limb(hx, hy, -13 - c * 2, -13 + c * 1.5, -12, -4, 5.6);       // back leg
+  limb(hx + 1, hy, 8 + c * 5, -15 + c * 2, 11, -4, 5.6);        // front leg
+  ctx.beginPath(); ctx.moveTo(hx - 5.5, hy + 3); ctx.quadraticCurveTo(sx - 9, (hy + sy) / 2, sx - 4.6, sy - 1); ctx.quadraticCurveTo(sx, sy - 4, sx + 4.4, sy); ctx.quadraticCurveTo(sx + 5, (hy + sy) / 2, hx + 6, hy + 3);  // coat
+  ctx.quadraticCurveTo(hx - 1, hy + 9, hx - 9, hy + 8 + sway); ctx.closePath(); ctx.fill();
+  if (t > .5) { limb(sx, sy + 2, sx + 9, sy + 11, 5, -6, 4); limb(sx - 1, sy + 2, sx - 10, sy + 9, -8, -8, 4); }
+  else { limb(sx - 1, sy + 2, sx - 11, sy + 6 - c * 3 + sway, sx - 19, sy - 1 - c * 5 + sway * 1.5, 4); limb(sx + 1, sy + 2, sx + 10, sy + 8, sx + 18, sy + 4 - sway, 4); }
+  ctx.fillStyle = '#d64a3a'; ctx.beginPath(); ctx.moveTo(hx - 5.2, hy - 2.5); ctx.lineTo(hx + 6.4, hy - 2); ctx.lineTo(hx + 6.2, hy + 1.4); ctx.lineTo(hx - 5.6, hy + 1); ctx.fill(); ctx.fillStyle = C.ink;   // sash
+  dot(sx + 3, sy - 8.5, 5.2);                                   // head
+  ctx.beginPath(); ctx.ellipse(sx + 3, sy - 11.5, 11.5, 2.5, -.1, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.moveTo(sx - 3, sy - 11.5); ctx.quadraticCurveTo(sx - 1.6, sy - 19.5, sx + 3.4, sy - 18.6); ctx.quadraticCurveTo(sx + 8, sy - 19, sx + 9, sy - 12); ctx.fill();   // travel hat
+  ctx.lineWidth = 1.3; ctx.strokeStyle = C.rim; ctx.globalAlpha = .75; ctx.beginPath();   // thin light on the upper edges, so the rider reads at night
+  ctx.moveTo(sx - 1.6, sy - 16); ctx.quadraticCurveTo(sx + .4, sy - 19, sx + 4, sy - 18.4); ctx.moveTo(sx + 6, sy + 4); ctx.lineTo(sx + 10, sy + 6.4); ctx.lineTo(sx + 17, sy + 2.8 - sway); ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.restore();
+}
+function drawFront() {                                          // dark plants close to the camera, moving faster than the ground
+  const W = 330, off = cam.x * 1.45, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1, u = V.bg;
+  ctx.fillStyle = ctx.strokeStyle = C.fg; ctx.lineCap = 'round';
+  const wind = Math.sin(G.time * 2.1) * 3 - 5 - S.storm * 12;
+  for (let c = c0; c <= c1; c++) {
+    const k = hash(c, 91), x = c * W - off + hash(c, 92) * 180, s = (1.25 + hash(c, 93) * .8) * u * (V.h > V.w ? .9 : .7);  // smaller in landscape so plants never hide a rock
+    if (k < .5) { grass(x, V.h, s * 1.35, 9, wind); grass(x + 34 * s, V.h + 6, s, 7, wind * 1.2); }
+    else if (k < .66) cactus(x, V.h + 10, s * .95, wind * .3);
+    else if (k < .9) {                                           // a dark mound of leaves
+      ctx.beginPath(); for (let i = 0; i < 11; i++) { const a = PI + i / 10 * PI, X = x + Math.cos(a) * 66 * s, Y = V.h + 8 + Math.sin(a) * (30 + 12 * hash(c * 11 + i, 94)) * s; ctx.moveTo(X + 21 * s, Y); ctx.ellipse(X, Y, 24 * s, 11 * s, a + PI / 2 + wind * .008, 0, TAU); } ctx.fill(); ctx.beginPath(); ctx.ellipse(x, V.h + 10, 68 * s, 36 * s, 0, PI, TAU); ctx.fill();
+    }
+  }
+}
+function drawStorm() {
+  if (S.rain > .02) {
+    ctx.strokeStyle = C.rim; ctx.lineWidth = 1.3; ctx.lineCap = 'round'; ctx.globalAlpha = S.rain * .36; ctx.beginPath();
+    for (let i = 0; i < 70; i++) { const Lx = V.w + 240, Ly = V.h + 120, sp = 900 + hash(i, 121) * 500, f = (G.time * sp / Ly + hash(i, 122)) % 1, x = ((hash(i, 123) * Lx - f * 190 - cam.x * .5) % Lx + Lx) % Lx - 40, y = f * Ly - 60, l = 20 + hash(i, 124) * 26; ctx.moveTo(x, y); ctx.lineTo(x - l * .24, y + l); }
+    ctx.stroke(); ctx.globalAlpha = 1;
+  }
+  if (S.storm < .02) return;
+  ctx.globalAlpha = S.storm * .52; ctx.fillStyle = grad.storm; ctx.fillRect(0, 0, V.w, V.h);
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 1.6; ctx.globalAlpha = S.storm * .4; ctx.beginPath();
+  for (let i = 0; i < 34; i++) { const L = V.w + 260, sp = 700 + hash(i, 96) * 700, x = L - ((G.time * sp + hash(i, 97) * L + cam.x * .6) % L) - 130, y = (hash(i, 98) * V.h + Math.sin(G.time * 2 + i) * 14); ctx.moveTo(x, y); ctx.lineTo(x + 40 + hash(i, 99) * 70, y - 4); }
+  ctx.stroke(); ctx.globalAlpha = 1;
+}
+function draw() {
+  const k = V.k;
+  ctx.setTransform(k, 0, 0, k, 0, 0); drawBackground();
+  const z = cam.z, sh = G.shake, q = k * z;
+  ctx.setTransform(q, 0, 0, q, sh ? Math.sin(G.time * 71) * sh * k : 0, sh ? Math.cos(G.time * 83) * sh * k : 0);
+  const x0 = cam.x - 20, x1 = cam.x + V.w / z + 20, bot = V.h / z + 40;
+  drawCanyons(x0, x1, bot);
+  for (const f of flags) if (f.on && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
+  ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = 'round';
+  for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
+  for (const o of balloons) if (o.on && o.x > x0 - 220 && o.x < x1 + 220) drawBalloon(o);
+  for (const o of rocks) if (o.on && o.x > x0 - 40 && o.x < x1 + 40) drawRock(o);
+  drawWater(x0, x1); drawTerrain(x0, x1, bot);
+  for (const c of canyons) if (c.on && c.bridge && c.g1 > x0 && c.g0 < x1) drawBridge(c);
+  for (const o of coins) if (o.on && o.x > x0 && o.x < x1) { const x = o.x - cam.x, y = o.y - cam.y + Math.sin(G.time * 3 + o.x * .03) * 2.5; stamp(glowEmber, x, y, 17, .7); ctx.fillStyle = '#fff0c2'; ctx.beginPath(); ctx.moveTo(x, y - 6.5); ctx.lineTo(x + 4.6, y); ctx.lineTo(x, y + 6.5); ctx.lineTo(x - 4.6, y); ctx.fill(); }
+  drawTrail(); drawParticles(); drawScarf(); drawRider();
+  ctx.setTransform(k, 0, 0, k, 0, 0); drawFront(); drawStorm();
+  // trick names go on last so nothing covers them
+  const f = V.h > V.w ? 29 : 23; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(32,16,38,.6)'; ctx.fillStyle = '#fff';
+  ctx.font = '600 ' + f + 'px "Avenir Next",Avenir,"Century Gothic",Futura,sans-serif';
+  for (const l of labels) if (l.on) { const x = (R.x - cam.x) * z + 60, y = (R.y - 44 - cam.y) * z - 10 - (1.3 - l.t) * 40; ctx.globalAlpha = clamp(l.t * 2, 0, 1); ctx.strokeText(l.txt, x, y); ctx.fillText(l.txt, x, y); }
+  ctx.globalAlpha = 1;
+}
+
+/* ---------- 9. Screens and the main loop ---------- */
+// Moves a value to its target like a soft spring that never overshoots. "time" is roughly how long it takes.
+function ease(key, target, time, dt) {
+  const w = 2 / time, x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), c = cam[key] - target, vk = 'v' + key, t = (cam[vk] + w * c) * dt;
+  cam[vk] = (cam[vk] - w * t) * e; cam[key] = target + (c + t) * e;
+}
+function stepCamera(dt, jumpTo) {
+  // Look at the average of the ground here and further ahead, so small bumps don't shake the view.
+  const h = heightAt(R.x), gy = (h + heightAt(R.x + 150) + heightAt(R.x + 300)) / 3, alt = Math.max(0, h - R.y), sp = R.dead ? 300 : Math.max(R.vx, 0);
+  const fy = cellAt(R.x) === 1 && R.y > h ? h + 40 : Math.min((gy + R.y) / 2 + sp * .02, R.y + V.ay * V.h / cam.z - 130);   // never lose the rider off the top
+  const tz = 1.03 - .11 * smooth((sp - 420) / 450) - .16 * smooth(alt / 480), lead = clamp((sp - 430) * .1, -25, 38);
+  if (jumpTo) { cam.z = 1; cam.fy = fy; cam.lead = 0; cam.vz = cam.vfy = cam.vlead = 0; }
+  else if (dt > 0) { ease('z', tz, 1.1, dt); ease('fy', fy, .34, dt); ease('lead', lead, .9, dt); }
+  cam.x = R.x + cam.lead - V.ax * V.w / cam.z; cam.y = cam.fy - V.ay * V.h / cam.z;
+}
+function update(dt) {
+  G.time += dt;
+  // Cut the frame into small equal steps so fast riders never skip through a rock or the ground.
+  const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, wasX = R.x;
+  for (let i = 0; i < n; i++) stepRider(h);
+  if (G.state === 'play') G.sky += (R.x - wasX) / TUNE.unitsPerMeter;
+  if (R.x - pBase > 20000) { const d = 12000; pBase += d; for (let i = 0; i < PN; i++) { pX[i] -= d; pY[i] -= d * DROP; } }
+  growTerrain(R.x + 4400);
+  if (G.chain > 0) { if (R.ground) G.chainT -= dt; if (G.chainT <= 0) { Snd.note(5, .06, .8); bank(); } }
+  G.coinT -= dt; G.shake = Math.max(0, G.shake - dt * 22);
+  const e = Math.min(1, 10 * dt), spinning = !R.ground && !R.wire && Math.abs(R.spin) > 3;
+  // Knees work like a spring: landings compress it, then it settles.
+  R.bend += (((R.ground ? clamp(.35 + (R.v - 350) / 600, .35, .95) : .3) - R.crouch) * 150 - R.bend * 17) * dt; R.crouch = clamp(R.crouch + R.bend * dt, -.35, 1.15);
+  // The rider you see turns toward the real angle instead of snapping to it when landing.
+  R.show += wrapA(R.ang - R.show) * Math.min(1, (R.ground || R.wire ? 18 : 38) * dt);
+  R.tuck += ((spinning ? 1 : 0) - R.tuck) * e; R.wing += ((R.glide ? 1 : 0) - R.wing) * e;
+  for (let i = 0; i < PN; i++) if (pT[i] > 0) { pT[i] -= dt; pVY[i] += (pK[i] === 3 ? -4 : pK[i] === 2 ? 900 : pK[i] === 1 ? 160 : 420) * dt; pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; }
+  for (const o of balloons) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2.4);
+  for (const l of labels) if (l.on && (l.t -= dt) <= 0) l.on = false;
+  if (Math.random() < dt * (14 + S.storm * 50)) { const x = cam.x + Math.random() * V.w / cam.z; if (!cellAt(x)) puff(x, heightAt(x) - 2, rand(70, 170), rand(-26, -6) + slopeAt(x) * 90, rand(.8, 1.7), rand(1.6, 3.4), 3); }  // loose sand on the wind
+  stepScarf(dt); stepTrail(dt); stepCamera(dt); stepSky(dt);
+  Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead, Math.max(S.storm, S.rain * .45), G.state !== 'over');
+  if (R.dead && G.state === 'play' && R.deadT > 1.25) gameOver();
+  if (G.state === 'play') hud(dt);
+  if (G.state === 'over' && G.count < 1) { G.count = calm ? 1 : Math.min(1, G.count + dt * 1.6); put('oDist', Math.round(G.final * (1 - Math.pow(1 - G.count, 3))).toLocaleString('en-US')); }  // count up
+}
+/* HUD: the page text is only touched when a value really changed. */
+const el = {}; for (const id of ['hud', 'menu', 'pause', 'over', 'distN', 'score', 'combo', 'glide', 'glideF', 'glideL', 'hint', 'fade', 'why', 'oDist', 'oNew', 'oTrick', 'oCombo', 'oCoin', 'oTotal', 'bestM', 'zenB', 'soundB']) el[id] = $(id);
+const shown = {}; let hudT = 0, hintT = 0; const seen = {};
+function put(id, v) { if (shown[id] !== v) { shown[id] = v; el[id].textContent = v; } }
+function cls(id, c, on) { const k = id + c; if (shown[k] !== on) { shown[k] = on; el[id].classList.toggle(c, on); } }
+function hint(t, key) { if (seen[key]) return; seen[key] = true; put('hint', t); cls('hint', 'on', true); hintT = 3.4; }
+function hud(dt) {
+  if (hintT > 0 && (hintT -= dt) <= 0) cls('hint', 'on', false);
+  if ((hudT -= dt) > 0) return; hudT = .1;
+  const m = meters();
+  if (m > 12) hint('Tap to jump', 'jump'); if (m > 110) hint('Hold in the air to backflip', 'flip'); if (G.zen && m > 210) hint('Swipe down in the air to glide', 'glide');
+  if (G.zen) return;
+  put('distN', String(m)); put('score', (G.tricks + G.chain * G.mult).toLocaleString('en-US') + ' points');
+  cls('combo', 'on', G.chain > 0); if (G.chain > 0) put('combo', G.chain.toLocaleString('en-US') + ' × ' + G.mult);
+  const c = Math.round(G.charge * 50) / 50; if (shown.c !== c) { shown.c = c; el.glideF.style.transform = 'scaleX(' + c + ')'; }
+  cls('glide', 'ready', G.glideReady); cls('glideL', 'on', G.glideReady && !R.glide);
+}
+function show(name) { for (const id of ['hud', 'menu', 'pause', 'over']) cls(id, 'on', id === name || (id === 'hud' && name === 'pause')); }
+function newWorld() {                                           // fresh dunes, rider at the top
+  clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
+  cell.fill(0); carve.fill(0); tA.fill(0); S.stormOn = S.storm = 0; S.stormT = rand(35, 60);
+  seg.type = PLAIN; seg.xa = 0; seg.xb = 0; genI = 0; pBase = 0;
+  hgt.fill(dune(0)); slp.fill(0); nextSegment(0); segCount = 1; growTerrain(6000);
+  Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, glide: false, dead: false, boost: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
+  R.y = heightAt(R.x); R.ang = R.show = Math.atan(slopeAt(R.x)); G.shake = 0; S.slow = 1; G.mult = 1; resetScarf(); stepCamera(0, true);
+}
+function beginStats() {
+  Object.assign(G, { state: 'play', x0: R.x, coins: 0, coinRun: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1, charge: G.zen ? 1 : 0, glideReady: G.zen });
+  genZen = G.zen; startX = R.x; segCount = Math.max(segCount, 5); I.down = false; I.lastTap = -9;
+  document.body.classList.toggle('zen', G.zen); hintT = 0; cls('hint', 'on', false); hudT = 0; show('hud');
+}
+const startRun = () => { if (G.state === 'menu') beginStats(); };  // the start screen flows straight into the ride
+let fading = false;
+function through(fn) { if (fading) return; fading = true; cls('fade', 'on', true); setTimeout(() => { fn(); fading = false; cls('fade', 'on', false); }, 170); }
+function again() { if (performance.now() - G.overAt < 450) return; through(() => { G.state = 'play'; newWorld(); beginStats(); wake(); }); }
+function home() { through(() => { G.state = 'menu'; newWorld(); show('menu'); menuText(); wake(); }); }
+function gameOver() {
+  G.state = 'over'; G.overAt = performance.now(); bank(); const m = meters(), record = m > G.best; if (record) { G.best = m; save(); }
+  put('why', R.why); G.count = 0; G.final = m; put('oDist', '0'); put('oNew', record ? 'New longest ride' : 'Longest ride ' + G.best.toLocaleString('en-US') + ' m');
+  put('oTrick', G.tricks.toLocaleString('en-US')); put('oCombo', '×' + G.bestMult); put('oCoin', String(G.coins)); put('oTotal', (m + G.tricks).toLocaleString('en-US')); show('over');
+}
+function pause() { if (G.state !== 'play') return; G.state = 'pause'; release(); show('pause'); Snd.follow(0, 0, false, 0, false); if (Snd.ctx) Snd.ctx.suspend(); }
+function resume() { if (G.state !== 'pause') return; G.state = 'play'; show('hud'); Snd.unlock(); wake(); }
+function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, snd: Snd.on })); } catch (e) {} }
+function menuText() { put('bestM', G.best ? 'Longest ride ' + G.best.toLocaleString('en-US') + ' m' : ''); el.zenB.setAttribute('aria-checked', G.zen); put('soundB', Snd.on ? 'Sound on' : 'Sound off'); }
+try { const s = JSON.parse(localStorage.getItem('dunewake') || '{}'); G.best = +s.best || 0; G.zen = !!s.zen; Snd.on = s.snd !== false; } catch (e) {}
+
+$('pauseB').onclick = pause; $('resumeB').onclick = resume; $('homeB').onclick = home; $('home2B').onclick = e => { e.stopPropagation(); home(); }; $('againB').onclick = again;
+el.over.addEventListener('click', e => { if (G.state === 'over' && !e.target.closest('button')) again(); });
+el.over.style.pointerEvents = 'none';
+cv.addEventListener('pointerup', () => { if (G.state === 'over') again(); else if (G.state === 'pause') resume(); });
+el.zenB.onclick = () => { G.zen = !G.zen; menuText(); save(); };
+el.soundB.onclick = () => { Snd.toggle(); menuText(); save(); };
+document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (Snd.ctx) Snd.ctx.suspend(); } else if (G.state !== 'pause') { Snd.unlock(); wake(); } });
+addEventListener('resize', () => { resize(); stepCamera(0); if (!running) draw(); });
+
+/* If the phone can't hold its frame rate, try a slightly lower resolution once.
+   If that doesn't help (Low Power Mode locks Safari to 30 fps), put it back. */
+const Q = { sum: 0, n: 0, before: 0, stage: 0 };
+function watchSpeed(ms) {
+  if (Q.stage > 1 || ms > 200) return;
+  Q.sum += ms; if (++Q.n < 150) return;
+  const avg = Q.sum / Q.n; Q.sum = Q.n = 0;
+  if (Q.stage === 0 && avg > 21) { Q.before = avg; Q.stage = 1; V.cap = 1.5; resize(); }
+  else if (Q.stage === 1) { Q.stage = 2; if (avg > Q.before * .88) { V.cap = 2; resize(); } }
+}
+let last = 0, running = false, pace = 16.7, owed = 0;
+function wake() { if (!running) { running = true; last = 0; requestAnimationFrame(frame); } }
+function frame(t) {
+  if (G.state === 'pause' || document.hidden) { running = false; return; }   // nothing runs while paused: saves battery
+  const ms = last ? t - last : 16.7; last = t; watchSpeed(ms);
+  // Safari's clock is rounded and a bit shaky, which shows up as tiny stutters. So move by
+  // the average frame length and pay back any difference slowly.
+  let step = ms;
+  if (ms < 45) { pace += (ms - pace) * .06; owed += ms - pace; step = pace + owed * .1; owed *= .9; } else owed = 0;
+  S.slow += ((R.dead && R.deadT < .16 && !calm ? .28 : 1) - S.slow) * .2;   // short slow motion on a wipeout
+  update(Math.min(step / 1000, .05) * S.slow);                   // after a hiccup, never jump more than 1/20 s
+  draw(); requestAnimationFrame(frame);
+}
+/* Offline: if this page is hosted next to the small sw.js file, the browser keeps a
+   copy on the phone and opens the game with no signal. Without sw.js nothing changes. */
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
+}
+resize(); newWorld(); stepSky(0); menuText(); wake();
+/*TEST*/
+})();
+</script>
+</body>
+</html>
