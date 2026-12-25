@@ -101,7 +101,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 <div id="menu" class="layer on">
   <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
   <div class="low">
-    <div id="bestM"></div><div class="turn">Hold your phone sideways</div>
+    <div id="bestM"></div><div class="turn">Turn off rotation lock and hold your phone sideways</div>
     <ul class="how"><li><b>Tap</b> to jump</li><li><b>Hold in the air</b> to backflip</li><li><b>Swipe down in the air</b> to glide</li></ul>
     <button id="zenB" class="sw" role="switch" aria-checked="false"><i></i>Zen Mode</button>
   </div>
@@ -766,8 +766,19 @@ const grain = (() => { const o = document.createElement('canvas'); o.width = o.h
 const stage = $('stage'); let turned = false;
 function resize() {
   // Upright phone: turn the stage a quarter turn. If the phone itself rotates the page, no turn is needed.
-  const bw = document.body.clientWidth || innerWidth, bh = document.body.clientHeight || innerHeight;
-  turned = bh > bw && matchMedia('(pointer: coarse)').matches;
+  const root = document.documentElement, body = document.body, touch = matchMedia('(pointer: coarse)').matches;
+  root.style.height = body.style.height = root.style.width = body.style.width = '';
+  let bw = body.clientWidth || innerWidth, bh = body.clientHeight || innerHeight;
+  // Opened from the Home Screen, iPhones report a height that leaves out the clock bar, which left
+  // an empty strip at the bottom. The real screen size fixes that.
+  if (touch && (navigator.standalone || matchMedia('(display-mode: standalone)').matches)) {
+    const small = Math.min(screen.width, screen.height), big = Math.max(screen.width, screen.height), wide = bw > bh;
+    const W = wide ? big : small, H = wide ? small : big;
+    if (W > bw && W - bw < 130) bw = W;
+    if (H > bh && H - bh < 130) bh = H;
+    root.style.height = body.style.height = bh + 'px'; root.style.width = body.style.width = bw + 'px';
+  }
+  turned = bh > bw && touch;
   stage.style.width = (turned ? bh : bw) + 'px'; stage.style.height = (turned ? bw : bh) + 'px';
   stage.style.transform = turned ? 'translateX(' + bw + 'px) rotate(90deg)' : 'none';
   stage.classList.toggle('turned', turned); stage.classList.toggle('short', (turned ? bw : bh) < 480);
@@ -1289,7 +1300,9 @@ cv.addEventListener('pointerup', () => { if (G.state === 'over') again(); else i
 el.zenB.onclick = () => { G.zen = !G.zen; menuText(); save(); };
 el.soundB.onclick = () => { Snd.toggle(); menuText(); save(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (Snd.ctx) Snd.ctx.suspend(); } else if (G.state !== 'pause') { Snd.unlock(); wake(); } });
-addEventListener('resize', () => { resize(); stepCamera(0); if (!running) draw(); });
+const refit = () => { resize(); stepCamera(0); if (!running) draw(); };
+addEventListener('resize', refit);
+addEventListener('orientationchange', () => { setTimeout(refit, 120); setTimeout(refit, 500); });   // iPhones report the new size a moment late
 
 /* If the phone can't hold its frame rate, try a slightly lower resolution once.
    If that doesn't help (Low Power Mode locks Safari to 30 fps), put it back. */
