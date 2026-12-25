@@ -26,6 +26,8 @@ html.short-screen,html.short-screen body{background:#000}
   --t:env(safe-area-inset-top);--r:env(safe-area-inset-right);--b:env(safe-area-inset-bottom);--l:env(safe-area-inset-left)}
 #stage.turned{--t:env(safe-area-inset-right);--r:env(safe-area-inset-bottom);--b:env(safe-area-inset-left);--l:env(safe-area-inset-top)}
 canvas{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+#tick{position:absolute;left:0;top:0;opacity:0;pointer-events:none}
+#pad{position:absolute;inset:0;touch-action:none;display:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer;touch-action:manipulation}
 button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .layer{position:absolute;inset:0;pointer-events:none;opacity:0;visibility:hidden;transition:opacity .3s,visibility .3s;
@@ -33,6 +35,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .layer.on{opacity:1;visibility:visible}
 .layer.on button{pointer-events:auto}
 
+#dist,#score,#glideL,#menu h1,#menu p.go{text-shadow:0 1px 14px rgba(30,14,10,.55),0 0 3px rgba(30,14,10,.3)}
 /* in-game display */
 #dist{font-size:30px;font-weight:500;line-height:1;font-variant-numeric:tabular-nums}
 #dist small{font-size:16px;margin-left:3px}
@@ -58,6 +61,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .how{list-style:none;padding:0;display:grid;gap:3px;font-size:15px}
 .how b{font-weight:700}
 .sw{display:flex;align-items:center;gap:12px;min-height:48px;padding:0 18px 0 14px;border-radius:24px;background:rgba(38,16,38,.55);font-size:17px}
+.sw#worldB{padding:0 20px}
 .sw i{width:42px;height:26px;border-radius:13px;background:rgba(255,255,255,.3);position:relative;transition:background .2s}
 .sw i::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;transition:transform .2s}
 .sw[aria-checked=true] i{background:#f2a24b}
@@ -77,7 +81,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .card dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .main{display:block;width:100%;min-height:52px;border-radius:26px;background:#ffd9a0;color:#3a1730;font-weight:600;font-size:18px}
 .sub{min-height:48px;padding:0 16px;font-size:16px}
-.row{display:flex;justify-content:center;gap:8px;margin-top:4px}
+.row{flex-wrap:wrap;display:flex;justify-content:center;gap:8px;margin-top:4px}
 button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 .card{transform:translateY(22px) scale(.97);transition:transform .45s cubic-bezier(.2,.9,.3,1.15)}
 .on .card{transform:none}
@@ -94,6 +98,8 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 <body>
 <div id="stage">
 <canvas id="c"></canvas>
+<input id="tick" type="checkbox" switch tabindex="-1" aria-hidden="true">
+<label id="pad" for="tick" aria-hidden="true"></label>
 
 <div id="hud" class="layer">
   <div id="dist"><span id="distN">0</span><small>m</small></div>
@@ -106,19 +112,19 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 </div>
 
 <div id="menu" class="layer on">
-  <div id="ver">Version 2</div>
+  <div id="ver">Version 4</div>
   <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
   <div class="low">
     <div id="bestM"></div><div class="turn">Turn off rotation lock and hold your phone sideways</div>
     <ul class="how"><li><b>Tap</b> to jump</li><li><b>Hold in the air</b> to backflip</li><li><b>Swipe down in the air</b> to glide</li></ul>
-    <button id="zenB" class="sw" role="switch" aria-checked="false"><i></i>Zen Mode</button>
+    <div class="row"><button id="worldB" class="sw">World: Deep desert</button><button id="zenB" class="sw" role="switch" aria-checked="false"><i></i>Zen Mode</button></div>
   </div>
 </div>
 
 <div id="pause" class="layer mid"><div class="card">
   <h2>Paused</h2><p style="height:14px"></p>
   <button id="resumeB" class="main">Keep riding</button>
-  <div class="row"><button id="soundB" class="sub">Sound on</button><button id="homeB" class="sub">Start screen</button></div>
+  <div class="row"><button id="soundB" class="sub">Sound on</button><button id="buzzB" class="sub">Vibration on</button><button id="homeB" class="sub">Start screen</button></div>
 </div></div>
 
 <div id="over" class="layer mid"><div class="card">
@@ -152,7 +158,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 /* ---------- 1. Settings and helpers ---------- */
 const BODY = 0.53;       // rider drawing size
 const DROP = 0.33;       // average steepness of the desert
-const VERSION = 'Version 2';   // shown on the start screen; raise it with every update
+const VERSION = 'Version 4';   // shown on the start screen; raise it with every update
 const TUNE = {
   gravity: 670,         // pull while in the air
   slopePull: 620,       // how hard a slope speeds you up or slows you down
@@ -304,6 +310,7 @@ function furnish() {
   if (s.type === WATER) {
     const o = take(waters); o.g0 = s.g0; o.g1 = s.g1; o.y = heightAt(s.g0 + 24);
     const m = (s.g0 + s.g1) / 2; if (Math.random() < .7) for (let k = -4; k <= 4; k++) addCoin(m + k * 38, o.y - 30 - (Math.abs(k) % 2) * 26);
+    // (in the deep desert the same pool is drawn as a lake of smooth glass)
     addProp(s.g0 - 60, 3, 2.7); addProp(s.g0 - 120, 6, 2.1); addProp(s.g1 + 50, 4, 2.2);
   }
   if (s.type === FLAGS) {
@@ -437,10 +444,18 @@ const Snd = {
     s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 3); s.stop(t + len);
     s.onended = () => g.disconnect();
   },
+  // A long, low rumble that swells and fades: the serpent is close.
+  rumble(len) {
+    if (!this.ready()) return;
+    const c = this.ctx, t = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), o = c.createOscillator(), og = c.createGain();
+    s.buffer = this.buf; s.loop = true; f.type = 'lowpass'; f.frequency.value = 130; o.type = 'triangle'; o.frequency.setValueAtTime(44, t); o.frequency.linearRampToValueAtTime(33, t + len); og.gain.value = .35;
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(.75, t + len * .35); g.gain.linearRampToValueAtTime(.0001, t + len);
+    s.connect(f); f.connect(g); o.connect(og); og.connect(g); g.connect(this.master); s.start(t); o.start(t); s.stop(t + len); o.stop(t + len); o.onended = () => g.disconnect();
+  },
   // Follow the rider. Every 4th frame is plenty and keeps Safari's audio queue short.
   follow(dt, speed, onSand, storm, active) {
     if (!this.ctx) return;
-    if (active && (this.padT -= dt) < 0) { this.padT = rand(4, 7); const r = [-10, -8, -7, -5][Math.random() * 4 | 0]; this.note(r, .05, 6, 0, true); this.note(r + 3, .035, 6, .4, true); }
+    if (active && (this.padT -= dt) < 0) { this.padT = rand(4, 7); if (G.world) { this.thud(.5, 150, .9); this.note(-15, .13, 7, .1, true); } const r = [-10, -8, -7, -5][Math.random() * 4 | 0]; this.note(r, .05, 6, 0, true); this.note(r + 3, .035, 6, .4, true); }
     if (++this.step & 3) return;
     const t = this.ctx.currentTime, v = clamp((speed - 200) / 600, 0, 1);
     this.windG.gain.setTargetAtTime(active ? .1 + v * .42 + storm * .35 : .06, t, .15);
@@ -449,6 +464,22 @@ const Snd = {
     this.sandF.frequency.setTargetAtTime(3400 + v * 2600, t, .1);
   },
   toggle() { this.on = !this.on; if (this.ctx) this.master.gain.setTargetAtTime(this.on ? .9 : 0, this.ctx.currentTime, .05); }
+};
+
+/* ---------- Vibration ----------
+   Android: the page can ask for any buzz pattern (on, off, on... in milliseconds).
+   iPhone: Apple never added that. The only thing that ticks is a real on/off switch, so an invisible label
+   covers the screen, and each tap of your finger also flips a hidden switch. Newer iOS versions only tick
+   for real taps; older ones also allow the code to flip it, so buzz() tries that too. */
+const Hap = {
+  on: true, iphone: /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1), last: 0,
+  can() { return this.iphone || (!!navigator.vibrate && matchMedia('(pointer: coarse)').matches); },
+  buzz(pattern, gap) {
+    const now = performance.now(); if (!this.on || G.state !== 'play' || now - this.last < (gap || 60)) return; this.last = now;
+    if (this.iphone) { if (navigator.userActivation && navigator.userActivation.isActive) $('pad').click(); }
+    else if (navigator.vibrate) navigator.vibrate(pattern);
+  },
+  setup() { $('pad').style.display = this.iphone && this.on ? 'block' : 'none'; }
 };
 
 /* ---------- 5. Rider ---------- */
@@ -460,7 +491,7 @@ const R = {
   deadT: 0, spray: 0
 };
 const G = {                                                     // the current run
-  state: 'menu', zen: false, x0: 0, coins: 0, coinRun: 0, coinT: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1,
+  state: 'menu', world: 1, zen: false, x0: 0, coins: 0, coinRun: 0, coinT: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1,
   charge: 0, glideReady: false, best: 0, sky: 0, shake: 0, time: 0, hinted: 0, overAt: 0
 };
 const I = { down: false, t: 0, lastTap: -9, tapAge: 9, sx: 0, sy: 0, used: false };
@@ -482,7 +513,7 @@ function bank() { G.tricks += G.chain * G.mult; G.chain = 0; G.mult = 1; }
 function jump(power) {
   R.vy = Math.max(R.vy - power, -900); R.ground = false; R.wire = null; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = 0; R.bend = -7;
   burst(7, R.x - 10, R.y, R.vx * .3, 60, 0, 3.4);
-  Snd.thud(.16, 700, .14);
+  Snd.thud(.16, 700, .14); if (!Hap.iphone) Hap.buzz(12);      // iPhones already tick from the tap itself
 }
 function press() {
   I.down = true; I.t = 0; I.used = false; I.tapAge = 0;
@@ -510,7 +541,7 @@ function crash(why) {
   if (R.ground) { R.vx = R.v * Math.cos(R.ang); R.vy = -170; }
   R.ground = false; R.spin = 8; R.vx *= .7;
   R.bx = R.x; R.by = R.y - 4; R.bvx = R.vx * 1.15; R.bvy = -300; R.ba = R.ang;
-  burst(26, R.x, R.y, R.vx * .5, 150, 0, 6);
+  burst(26, R.x, R.y, R.vx * .5, 150, 0, 6); Hap.buzz([60, 40, 100], 1);
   Snd.thud(.6, 1100, .5); G.shake = calm ? 0 : 9; bank();
 }
 // Touching down on sand or on a flag line.
@@ -530,10 +561,10 @@ function land(surface, onWire) {
   R.ang = surface; R.spin = 0; R.turned = 0; R.bend += clamp(hit / 45, 2, 11); R.glide = false;
   if (flips > 0) {
     trick(100 * flips * flips, flips === 1 ? 'Backflip' : flips === 2 ? 'Double backflip' : flips + '× backflip', true, .5 * flips);
-    R.push += 110 * flips; R.boost = Math.max(R.boost, 2.2 + flips * .5); Snd.flip(flips);
+    R.push += 110 * flips; R.boost = Math.max(R.boost, 2.2 + flips * .5); Snd.flip(flips); Hap.buzz([20, 40, 35], 1);
   } else if (big && off < TUNE.perfectAngle && !onWire) {
     trick(20, 'Clean landing', false, .12);
-    R.push += 35; R.boost = Math.max(R.boost, .9); Snd.perfect();
+    R.push += 35; R.boost = Math.max(R.boost, .9); Snd.perfect(); Hap.buzz(18);
   }
   const wet = !onWire && cellAt(R.x) === 3;
   if (!onWire) { burst(Math.min(wet ? 26 : 16, 4 + hit / (wet ? 20 : 40) | 0), R.x, R.y, R.v * .4, 70 + hit * (wet ? .3 : .12), wet ? 4 : 0, 4.4); if (big) Snd.thud(clamp(hit / 1400, .08, .3), 480, .2); }
@@ -616,7 +647,7 @@ function stepWire(dt) {
   const f = R.wire, sl = (wireY(f, R.x + 3) - wireY(f, R.x - 3)) / 6, a = Math.atan(sl);
   R.v = clamp(R.v + (sl * 420 + 40 - TUNE.drag * .5 * R.v * R.v * .5) * dt, TUNE.minSpeed, TUNE.maxSpeed);
   R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a); R.x += R.vx * dt; R.ang += wrapA(a - R.ang) * Math.min(1, 14 * dt);
-  if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
+  if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); Hap.buzz(7); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
   if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; }
   else R.y = wireY(f, R.x);
   hits();
@@ -625,7 +656,7 @@ function hits() {
   for (let i = 0; i < rocks.length; i++) {
     const o = rocks[i]; if (!o.on) continue;
     if (Math.abs(R.x - o.x) < o.r * .75 + 3 && R.y > o.y - o.r * .92 && !R.wire) {
-      if (R.boost > 0 || peaceful()) { o.on = false; burst(18, o.x, o.y - 10, R.vx * .8, 170, 2, 7); trick(40, 'Smash', true, .2); Snd.thud(.45, 1600, .3); G.shake = calm ? 0 : 5; }
+      if (R.boost > 0 || peaceful()) { o.on = false; burst(18, o.x, o.y - 10, R.vx * .8, 170, 2, 7); trick(40, 'Smash', true, .2); Snd.thud(.45, 1600, .3); Hap.buzz(50, 1); G.shake = calm ? 0 : 5; }
       else { crash('Caught a rock'); return; }
     }
   }
@@ -638,7 +669,7 @@ function hits() {
       o.on = false; if (G.state !== 'play') continue;
       G.coinRun = G.coinT > 0 ? G.coinRun + 1 : 0; G.coinT = 1.2; G.coins++; G.charge = Math.min(1, G.charge + .012);
       if (!G.zen) G.tricks += 5;
-      Snd.coin(G.coinRun); for (let k = 0; k < 4; k++) puff(o.x, o.y, R.vx * .5 + rand(-70, 70), rand(-90, 40), .5, 2.6, 1);
+      Snd.coin(G.coinRun); Hap.buzz(6); for (let k = 0; k < 4; k++) puff(o.x, o.y, R.vx * .5 + rand(-70, 70), rand(-90, 40), .5, 2.6, 1);
     }
   }
   if (!R.ground && R.vy > 0) for (let i = 0; i < balloons.length; i++) {
@@ -646,7 +677,7 @@ function hits() {
     const dx = R.x - o.x, dy = R.y - balloonY(o), rr = o.r + 6;
     if (dy < -o.r * .1 && dx * dx + dy * dy < rr * rr) {
       R.vy = -530; R.glide = false; R.wire = null; o.hit = 1; R.air = 0; G.shake = calm ? 0 : 2;
-      trick(60, 'Balloon bounce', true, .3); Snd.bounce(); burst(6, R.x, R.y, R.vx * .5, 80, 1, 3);
+      trick(60, G.world ? 'Lantern bounce' : 'Balloon bounce', true, .3); Snd.bounce(); Hap.buzz([25, 30, 25], 1); burst(6, R.x, R.y, R.vx * .5, 80, 1, 3);
     }
   }
 }
@@ -691,18 +722,19 @@ function stepTrail(dt) {
 
 /* ---------- 6. Input ---------- */
 const cv = $('c'); let ctx = cv.getContext('2d', { alpha: false });
-cv.addEventListener('pointerdown', e => {
+const pads = [cv, $('pad')], onPad = e => pads.includes(e.target);
+for (const el of pads) el.addEventListener('pointerdown', e => {
   I.sx = e.clientX; I.sy = e.clientY;
   if (G.state === 'menu') return void (I.armed = true);
   press();
 });
 // "Down" on a turned stage is toward the left edge of the upright screen.
 addEventListener('pointermove', e => { if (I.down && !I.used && (turned ? I.sx - e.clientX : e.clientY - I.sy) > 34 && !R.ground && G.state === 'play') toggleGlide(); });
-addEventListener('pointerup', e => { Snd.unlock(); if (G.state === 'menu' && I.armed && e.target === cv) startRun(); I.armed = false; release(); });
+addEventListener('pointerup', e => { Snd.unlock(); if (G.state === 'menu' && I.armed && onPad(e)) startRun(); I.armed = false; release(); });
 addEventListener('pointercancel', release);
 for (const t of ['touchend', 'click']) addEventListener(t, () => Snd.unlock(), { passive: true });
 // Stop Safari from scrolling, zooming, or opening the text-selection magnifier.
-for (const t of ['touchstart', 'touchmove']) document.addEventListener(t, e => { if (!e.target.closest('button')) e.preventDefault(); }, { passive: false });
+for (const t of ['touchstart', 'touchmove']) document.addEventListener(t, e => { if (!e.target.closest('button') && !(t === 'touchstart' && e.target.id === 'pad')) e.preventDefault(); }, { passive: false });
 for (const t of ['gesturestart', 'gesturechange', 'dblclick', 'contextmenu', 'selectstart']) document.addEventListener(t, e => e.preventDefault());
 addEventListener('keydown', e => {
   if (e.repeat) return;
@@ -717,9 +749,10 @@ addEventListener('keydown', e => {
 addEventListener('keyup', e => { if (e.key === ' ' || e.key === 'ArrowUp') release(); });
 
 /* ---------- 7. Sky, colors, weather ----------
-   Seven color sets, one per mood. The live colors are a blend of two. */
+   Each world has its own color sets, one per mood. The live colors are a blend of two. */
 const KEYS = ['top', 'up', 'mid', 'low', 'far', 'lit', 'mesa', 'dune', 'ridge', 'sandA', 'sandB', 'rim', 'fg', 'ink', 'rock', 'glow', 'sun'];
-const SETS = [
+const toRGB = list => list.map(s => { const f = new Float32Array(KEYS.length * 3); s.forEach((h, i) => { const n = parseInt(h, 16); f[i * 3] = n >> 16; f[i * 3 + 1] = n >> 8 & 255; f[i * 3 + 2] = n & 255; }); return f; });
+const OASIS = [
   /* golden hour */ ['2c7088', '7fb3ae', 'f3cd92', 'ffe6ad', 'dca587', 'f2c495', 'c98370', 'b06458', '8a4a55', 'e58f4c', '7d3440', 'ffd793', '35152c', '2b1329', '6e3040', 'ffe9a8', 'fff6d8'],
   /* clear noon  */ ['285a94', '4683b4', '80b2d0', 'bfdde2', '8db1c6', 'a6c6d3', '6f97b2', '547c9c', '3f6488', 'e59a64', '96503f', 'ffdcb0', '25323a', '1f1d2b', '6b4749', 'e2f6ff', 'ffffff'],
   /* ember sun   */ ['3a1838', '862c3a', 'dc522c', 'ff9c3c', 'b64a32', 'd3603a', '8d392e', '672a29', '471e23', '5e2b22', '1b0c13', 'ffab5c', '11060b', '0f050b', '32151a', 'ffc63e', 'ffe95e'],
@@ -727,12 +760,29 @@ const SETS = [
   /* night       */ ['080a26', '141c4a', '29406f', '5677a6', '35507f', '45669a', '2b4270', '23365f', '1a294c', '2a4064', '0b1230', 'b9d6f5', '050818', '040613', '182444', '86a8e6', 'eef6ff'],
   /* misty dawn  */ ['5a7ba5', '9aa6cb', 'dcbfcd', 'fce4d2', 'c0adc6', 'dcc6d2', 'ab9abc', '9a86ad', '7d6894', 'd9a498', '654a72', 'ffe9d6', '33254a', '271a38', '62496f', 'ffe6c4', 'fff5df'],
   /* green rain  */ ['0c484e', '1a7067', '3c9c81', '88d2aa', '4c9984', '5caa91', '377f71', '28655c', '1c4d4c', '2b5850', '0a2226', 'abefca', '06181a', '051416', '183b3b', '9dffc4', 'd9ffe4']
-].map(s => { const f = new Float32Array(KEYS.length * 3); s.forEach((h, i) => { const n = parseInt(h, 16); f[i * 3] = n >> 16; f[i * 3 + 1] = n >> 8 & 255; f[i * 3 + 2] = n & 255; }); return f; });
+];
+// The deep desert: fewer colors, more haze.
+const DEEP = [
+  /* bleached day   */ ['7c6849', 'a98f66', 'd8c398', 'f1e4c3', 'd3bf97', 'decca6', 'c0a67c', 'a98a60', '8b6b48', 'd2a166', '66432b', 'f9e2b2', '241810', '17100d', '4b3424', 'fff4d6', 'fffbee'],
+  /* burning dust   */ ['7a3f1a', 'aa5c26', 'd4853a', 'f1b566', 'cb8443', 'db9651', 'ae6831', '8f5025', '6e391b', 'bd6c2c', '431f10', 'ffcf88', '1a0c07', '140906', '46220f', 'ffcb78', 'ffe8b4'],
+  /* red dusk       */ ['1b1115', '481e1f', '8d3823', 'd9742f', '783323', '90442a', '5d271e', '451b19', '2f1314', '592919', '150a0a', 'ff9d58', '0a0506', '080405', '2b1311', 'ff8b3e', 'ffb45f'],
+  /* cold moonlight */ ['04070c', '0e171f', '22343f', '53717b', '2d424c', '3c545e', '233741', '1a2a33', '121d25', '2f4047', '0a1015', 'bad4d6', '04070a', '030506', '142027', '8fb5bf', 'e7f2f2'],
+  /* eclipse        */ ['2b2a27', '55524a', 'a0977b', 'dccfa6', '9b9074', 'aca083', '857a60', '6b604b', '4f4637', '8f7550', '2a2018', 'fff0c4', '14100c', '0f0c0a', '352a20', 'fff3cd', '14100d']
+];
 const C = {}, live = new Float32Array(KEYS.length * 3), grad = {};
 const rgba = (k, a) => { const i = KEYS.indexOf(k) * 3; return 'rgba(' + (live[i] | 0) + ',' + (live[i + 1] | 0) + ',' + (live[i + 2] | 0) + ',' + a + ')'; };
 // Where the sun and moon sit, and how starry, misty and rainy each mood is (same order as above).
-const SUNX = [.66, .58, .68, .72, .3, .3, .46], SUNY = [.44, .64, .13, -.05, -.4, .14, .6], MOONX = [.9, .9, .2, .32, .66, .84, .95], MOONY = [-.3, -.3, -.3, .42, .64, .1, -.3],
-  STAR = [0, 0, .06, .5, 1, .1, 0], MIST = [.2, .25, .2, .45, .25, .8, .7], RAIN = [0, 0, 0, 0, 0, 0, 1];
+let SETS = null;
+let SUNX, SUNY, MOONX, MOONY, STAR, MIST, RAIN;
+const WORLDS = [
+  { name: 'Oasis', sets: toRGB(OASIS), sx: [.66, .58, .68, .72, .3, .3, .46], sy: [.44, .64, .13, -.05, -.4, .14, .6], mx: [.9, .9, .2, .32, .66, .84, .95], my: [-.3, -.3, -.3, .42, .64, .1, -.3], star: [0, 0, .06, .5, 1, .1, 0], mist: [.2, .25, .2, .45, .25, .8, .7], rain: [0, 0, 0, 0, 0, 0, 1] },
+  { name: 'Deep desert', sets: toRGB(DEEP), sx: [.62, .55, .68, .3, .56], sy: [.62, .4, .1, -.4, .5], mx: [.9, .9, .25, .64, .9], my: [-.3, -.3, -.3, .62, -.3], star: [0, 0, .1, 1, .12], mist: [.75, .95, .5, .4, .6], rain: [0, 0, 0, 0, 0] }
+];
+function setWorld(n) {
+  const w = WORLDS[G.world = n]; SETS = w.sets; SUNX = w.sx; SUNY = w.sy; MOONX = w.mx; MOONY = w.my; STAR = w.star; MIST = w.mist; RAIN = w.rain;
+  Snd.scale = n ? [0, 1, 5, 7, 8] : [0, 2, 4, 7, 9];            // the deep desert uses a darker set of notes
+  S.colorT = -1; skyN = 0; beast.t = -1; beast.wait = 7;
+}
 const S = { slow: 1, p: 0, q: 1, m: 0, sx: 0, sy: 0, mx: 0, my: 0, star: 0, mist: 0, rain: 0, storm: 0, stormT: 38, stormOn: 0, colorT: 0, shoot: 0, shootT: 3, shX: 0, shY: 0 };
 function paintSky() {                                           // rebuild colors and gradients ~8 times a second, not every frame
   const a = SETS[S.p], b = SETS[S.q];
@@ -751,14 +801,14 @@ function paintSky() {                                           // rebuild color
   grad.mist = g(h - 120 * u, h + 170 * u, 0, rgba('low', 0), .55, rgba('low', .8), 1, rgba('low', 0));
   grad.fog = g(V.h * .62, V.h * 1.2, 0, rgba('low', 0), 1, rgba('low', .5));
   grad.storm = g(0, V.h, 0, rgba('sandA', .25), .6, rgba('sandA', .62), 1, rgba('sandA', .35));
-  C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba('mid', .78);
+  C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba(G.world ? 'far' : 'mid', G.world ? .92 : .78);
 }
 function stepSky(dt) {
   const ph = G.sky / TUNE.phaseMeters % SETS.length, p = Math.floor(ph), q = (p + 1) % SETS.length, m = smooth((ph - p - .25) / .75);
   S.p = p; S.q = q; S.m = m;
   S.sx = lerp(SUNX[p], SUNX[q], m); S.sy = lerp(SUNY[p], SUNY[q], m); S.mx = lerp(MOONX[p], MOONX[q], m); S.my = lerp(MOONY[p], MOONY[q], m);
   S.star = lerp(STAR[p], STAR[q], m); S.mist = lerp(MIST[p], MIST[q], m); S.rain = lerp(RAIN[p], RAIN[q], m); if (S.rain > .05) S.stormOn = 0;
-  if (G.state === 'play') { S.stormT -= dt; if (S.stormT < 0) { S.stormOn = S.stormOn ? 0 : 1; S.stormT = S.stormOn ? rand(12, 18) : rand(45, 80); } }
+  if (G.state === 'play') { S.stormT -= dt; if (S.stormT < 0) { S.stormOn = S.stormOn ? 0 : 1; S.stormT = S.stormOn ? rand(12, 18) : G.world ? rand(20, 38) : rand(45, 80); } }
   S.storm += (S.stormOn - S.storm) * Math.min(1, .45 * dt);
   S.shootT -= dt; if (S.shootT < 0) { S.shootT = rand(3, 9); if (S.star > .6) { S.shoot = 1; S.shX = rand(.25, .95); S.shY = rand(.06, .4); } }
   S.shoot = Math.max(0, S.shoot - dt * 1.3);
@@ -818,6 +868,11 @@ function drawSky() {
     q.addColorStop(0, rgba('glow', .95)); q.addColorStop(.1, rgba('glow', .78)); q.addColorStop(.28, rgba('glow', .42)); q.addColorStop(.58, rgba('glow', .14)); q.addColorStop(1, rgba('glow', 0));
     ctx.globalAlpha = day; ctx.fillStyle = q; ctx.fillRect(0, 0, V.w, V.h); ctx.globalAlpha = 1;
   }
+  if (G.world) {                                                // the broken ring of an old planet, faint behind everything
+    ctx.strokeStyle = C.low; const d = [[0, 5, .2], [9, 2, .15], [17, 8, .11], [31, 2, .12]];
+    for (const [o, lw, a] of d) { ctx.globalAlpha = a * (.7 + S.star); ctx.lineWidth = lw * u; ctx.beginPath(); ctx.ellipse(V.w * .56, h * 1.12, V.w * .66 + o * u, h * .93 + o * u, -.22, PI * 1.02, PI * 1.98); ctx.stroke(); }
+    ctx.globalAlpha = 1;
+  }
   if (S.my > -.2) {
     const x = S.mx * V.w, a = clamp(S.star * 1.6, 0, 1); stamp(glowMoon, x, my, r * 6, .42 * a); stamp(glowMoon, x, my, r * 2.4, .4 * a);
   }
@@ -847,9 +902,10 @@ function drawSkyLive() {
     ctx.ellipse(x, y, w, 5 * u, 0, 0, TAU); ctx.ellipse(x + w * .3, y - 6 * u, w * .5, 5 * u, 0, 0, TAU); ctx.fill();
   }
   ctx.globalAlpha = 1;
+  if (G.world) drawShips(h, u);
   // little balloons far away
   ctx.fillStyle = C.mesa; ctx.globalAlpha = .85;
-  for (let i = 0; i < 4; i++) {
+  for (let i = 0; i < 4 && !G.world; i++) {
     const L = V.w + 260, x = ((hash(i, 101) * .25 + i * .25) * L - cam.x * (.016 + i * .005) - G.time * 2) % L, X = (x + L) % L - 130, y = h * (.3 + hash(i, 102) * .42) + Math.sin(G.time * .5 + i * 2) * 5, b = (8 + hash(i, 103) * 7) * u;
     ctx.beginPath(); ctx.arc(X, y, b, PI * .93, PI * .07); ctx.quadraticCurveTo(X + b * .8, y + b * .8, X + b * .22, y + b * 1.35); ctx.lineTo(X - b * .22, y + b * 1.35); ctx.quadraticCurveTo(X - b * .8, y + b * .8, X - b * .98, y + b * .2); ctx.fill(); ctx.fillRect(X - b * .2, y + b * 1.6, b * .4, b * .32);
   }
@@ -862,8 +918,77 @@ function drawSkyLive() {
     ctx.stroke(); ctx.globalAlpha = 1;
   }
 }
+// Ships: slow barges like hanging stone keels, and quick skiffs that fly on tall cloth sails.
+function drawShips(h, u) {
+  for (let i = 0; i < 3; i++) {
+    const L = V.w + 760, s = [1.75, .8, .42][i] * u, x = (((hash(i, 202) * .3 + i * .34) * L - cam.x * (.014 + i * .006) - G.time * 3) % L + L) % L - 380, y = h * [.2, .4, .6][i] + Math.sin(G.time * .3 + i * 2) * 4;
+    ctx.globalAlpha = [.9, .7, .5][i]; ctx.fillStyle = C.mesa; ctx.beginPath();     // a long deck with an uneven keel and a leaning tower
+    ctx.moveTo(x - 120 * s, y); ctx.lineTo(x - 104 * s, y - 9 * s); ctx.lineTo(x + 30 * s, y - 13 * s); ctx.lineTo(x + 44 * s, y - 42 * s); ctx.lineTo(x + 62 * s, y - 46 * s); ctx.lineTo(x + 70 * s, y - 13 * s); ctx.lineTo(x + 128 * s, y - 6 * s);
+    ctx.lineTo(x + 96 * s, y + 9 * s); ctx.lineTo(x + 30 * s, y + 15 * s); ctx.lineTo(x + 8 * s, y + 52 * s); ctx.lineTo(x - 10 * s, y + 18 * s); ctx.lineTo(x - 70 * s, y + 13 * s); ctx.fill();
+    ctx.fillStyle = C.sun; ctx.globalAlpha *= S.p === 4 || S.q === 4 ? .35 : .8; for (let k = 0; k < 5; k++) ctx.fillRect(x + (-84 + k * 22) * s, y - 2 * s, 7 * s, 1.6 * s);
+  }
+  for (let i = 0; i < 3; i++) {                                 // skiffs cross the sky from behind you
+    const L = V.w + 1500, x = ((hash(i, 211) * L + G.time * (58 + i * 17) - cam.x * .03) % L + L) % L - 500, y = h * (.3 + hash(i, 212) * .4) + Math.sin(G.time * .8 + i * 3) * 9, s = (.55 + hash(i, 213) * .4) * u, b = Math.sin(G.time * 1.7 + i) * 3;
+    ctx.globalAlpha = .9; ctx.fillStyle = C.ridge; ctx.beginPath();
+    ctx.moveTo(x + 44 * s, y); ctx.quadraticCurveTo(x + 8 * s, y - 7 * s, x - 36 * s, y - 3 * s); ctx.lineTo(x - 46 * s, y + 1 * s); ctx.quadraticCurveTo(x, y + 9 * s, x + 44 * s, y); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x + 14 * s, y - 4 * s); ctx.quadraticCurveTo(x - (8 + b) * s, y - 28 * s, x - 30 * s, y - 56 * s); ctx.quadraticCurveTo(x - (26 + b) * s, y - 24 * s, x - 16 * s, y - 4 * s); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x - 2 * s, y + 4 * s); ctx.quadraticCurveTo(x - (14 + b) * s, y + 18 * s, x - 34 * s, y + 32 * s); ctx.quadraticCurveTo(x - 26 * s, y + 14 * s, x - 22 * s, y + 4 * s); ctx.fill();
+    stamp(glowEmber, x - 47 * s, y, 9 * s, .9);
+  }
+  ctx.globalAlpha = 1;
+}
+/* The serpent: a giant that swims through sand the way whales swim through water. Its body follows
+   one curved path; each piece of it is simply a little further back along that path than the head. */
+const beast = { t: -1, wait: 9, x: 0, s: 1, hum: 0 };
+function stepBeast(dt) {
+  if (!G.world) return;
+  if (beast.t < 0) { if ((beast.wait -= dt) < 0) { beast.t = 0; beast.x = rand(.3, .5) * V.w; beast.s = rand(1.1, 1.6); beast.at = cam.x; Snd.rumble(5.5); Hap.buzz([20, 90, 30, 80, 45, 70, 60, 60, 90], 1); } return; }
+  beast.t += dt / 2.5; if (beast.t > 3.4) { beast.t = -1; beast.wait = rand(14, 26); }
+}
+function drawBeast() {
+  if (!G.world || beast.t < 0) return;
+  const u = V.bg * beast.s, base = V.hor + 96 * V.bg, span = 330 * u, X0 = beast.x - (cam.x - beast.at) * .24, N = 34, LEN = 1.05;
+  const px = q => X0 + q * span, py = q => { const a = q < 0 ? q : q < 1 ? q : q < 1.22 ? -.12 : q < 2.05 ? (q - 1.22) / .83 : -.2; return base + 34 * u - Math.sin(clamp(a, -.2, 1.2) * PI) * (q < 1.1 ? 176 : 118) * u; };
+  const wide = f => u * (f < .1 ? 13 + f * 110 : 24 * Math.pow(1 - (f - .1) / .9, .7) + 1.5);   // f: 0 = head, 1 = tail tip
+  ctx.fillStyle = C.ridge; ctx.beginPath();
+  for (let side = 0; side < 2; side++) for (let k = 0; k <= N; k++) {
+    const f = (side ? N - k : k) / N, q = beast.t - f * LEN, dx = px(q + .01) - px(q - .01), dy = py(q + .01) - py(q - .01), d = Math.hypot(dx, dy) || 1, w = wide(f) * (side ? 1 : -1), x = px(q) - dy / d * w, y = py(q) + dx / d * w;
+    if (!side && !k) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  }
+  ctx.fill();
+  ctx.beginPath();                                              // a sail of fins down its back
+  for (let k = 3; k < 25; k++) { const f = k / 27, q = beast.t - f * LEN, a = Math.atan2(py(q + .01) - py(q - .01), px(q + .01) - px(q - .01)), c = Math.cos(a), n = Math.sin(a), w = wide(f), H = (16 + 26 * Math.sin(f * PI)) * u, x = px(q) + n * w * .8, y = py(q) - c * w * .8; ctx.moveTo(x + c * 9 * u, y + n * 9 * u); ctx.lineTo(x + n * H - c * 17 * u, y - c * H - n * 17 * u); ctx.lineTo(x - c * 7 * u, y - n * 7 * u); }
+  ctx.fill();
+  const a = Math.atan2(py(beast.t + .01) - py(beast.t - .01), px(beast.t + .01) - px(beast.t - .01)), gape = .16 + .12 * Math.sin(G.time * 2.2);
+  ctx.save(); ctx.translate(px(beast.t), py(beast.t)); ctx.rotate(a); ctx.scale(u, u);   // long split beak and swept horns
+  ctx.beginPath(); ctx.moveTo(-14, -14); ctx.quadraticCurveTo(26, -22, 66, -2 - gape * 40); ctx.quadraticCurveTo(28, 0, 4, 1); ctx.quadraticCurveTo(30, 6, 52, 8 + gape * 60); ctx.quadraticCurveTo(14, 22, -14, 14); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(4, -13); ctx.quadraticCurveTo(-22, -32, -62, -34); ctx.quadraticCurveTo(-28, -20, -14, -8); ctx.moveTo(-6, 11); ctx.quadraticCurveTo(-26, 24, -52, 25); ctx.quadraticCurveTo(-28, 14, -16, 5); ctx.fill(); ctx.restore();
+  for (let k = 0; k < 9; k++) { const f = .04 + k * .085, q = beast.t - f * LEN; if (py(q) < base) stamp(glowEmber, px(q), py(q), (k ? 9 : 12) * u, .55 + .35 * Math.sin(G.time * 5 - k)); }   // lanterns under its skin
+  ctx.fillStyle = C.low;                                        // sand thrown up where it breaks the surface
+  for (const [q, y0] of [[.1, 1], [.9, 1], [1.3, .7], [1.98, .7]]) {
+    const on = smooth((beast.t - q + .1) / .15) * (1 - smooth((beast.t - q - LEN * .8) / .5)); if (on <= .01) continue;
+    for (let k = 0; k < 13; k++) { const c = (G.time * (.5 + hash(k, 221) * .6) + hash(k, 222)) % 1; ctx.globalAlpha = on * (1 - c) * .5; dot(px(q) + (hash(k, 223) - .5) * (90 + 150 * c) * u, base + 14 * u - Math.sin(c * PI * .8) * 74 * u * y0 * (.4 + hash(k, 224)), (9 + 24 * c) * u); }
+  }
+  ctx.globalAlpha = 1;
+}
 // Pyramids, mesas, spires and arches. Each slot along the horizon picks its own from its number.
+// Deep desert horizon: giant slabs, half-buried rings, stepped vaults and leaning pillars.
+function drawFarDeep() {
+  const u = V.bg, W = 330 * u, off = cam.x * .035, y = V.hor + 14 * u, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1;
+  for (let pass = 0; pass < 2; pass++) {
+    ctx.fillStyle = pass ? grad.lit : grad.far; ctx.beginPath();
+    for (let c = c0; c <= c1; c++) {
+      const k = hash(c, 241), x = c * W - off + hash(c, 242) * W * .4, s = (.75 + hash(c, 243) * .7) * u, P = (...a) => { ctx.moveTo(x + a[0] * s, y - a[1] * s); for (let i = 2; i < a.length; i += 2) ctx.lineTo(x + a[i] * s, y - a[i + 1] * s); ctx.closePath(); };
+      if (k < .36) { if (!pass) { P(-38, 0, -31, 176, 14, 196, 36, 188, 44, 0); P(58, 0, 62, 92, 88, 98, 95, 0); } else { P(14, 196, 36, 188, 44, 0, 22, 0); P(80, 97, 88, 98, 95, 0, 84, 0); } }
+      else if (k < .6) { if (!pass) { const R = 98 * s; ctx.moveTo(x - R, y); ctx.arc(x, y - 8 * s, R, PI * 1.03, PI * 1.93); ctx.lineTo(x + R * .74, y - R * .28); ctx.arc(x, y - 8 * s, R * .76, PI * 1.92, PI * 1.03, true); ctx.closePath(); P(-122, 0, -112, 20, -66, 24, -58, 0); P(70, 0, 78, 30, 112, 26, 124, 0); } }
+      else if (k < .84) { if (!pass) { P(-120, 0, -112, 38, 112, 38, 122, 0); P(-82, 36, -76, 72, 74, 72, 82, 36); P(-40, 70, -34, 122, 30, 122, 38, 70); } else { P(80, 38, 112, 38, 122, 0, 88, 0); P(52, 72, 74, 72, 82, 38, 58, 38); P(14, 122, 30, 122, 38, 72, 20, 72); } }
+      else if (!pass) { P(-52, 0, -30, 148, -12, 150, -22, 0); P(6, 0, 20, 118, 36, 114, 34, 0); P(50, 0, 56, 60, 72, 58, 80, 0); }
+    }
+    ctx.fill();
+  }
+}
 function drawFar() {
+  if (G.world) return drawFarDeep();
   const u = V.bg, W = 300 * u, off = cam.x * .035, y = V.hor + 12 * u, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1;
   for (let pass = 0; pass < 2; pass++) {                        // pass 0: shapes, pass 1: their sunlit sides
     ctx.fillStyle = pass ? grad.lit : grad.far; ctx.beginPath();
@@ -941,7 +1066,8 @@ function drawBackground() {
   drawRidge(.075, h + 6 * u, 40 * u, 250 * u, 51, grad.mesa, 16);
   if (S.mist > .02) { ctx.globalAlpha = S.mist * .8; ctx.fillStyle = grad.mist; ctx.fillRect(0, h - 120 * u, V.w, 290 * u); ctx.globalAlpha = 1; }
   drawRidge(.17, h + 36 * u, 52 * u, 330 * u, 61, grad.dune, 14);
-  drawCamps(.17, h + 36 * u, 52 * u, 330 * u, 61, C.dune);
+  if (!G.world) drawCamps(.17, h + 36 * u, 52 * u, 330 * u, 61, C.dune);
+  drawBeast();
   ctx.fillStyle = C.low;                                        // long banks of haze sliding between the hills
   for (let i = 0; i < 5; i++) {
     const L = V.w + 900, x = ((hash(i, 131) * L - cam.x * (.2 + i * .012) - G.time * 9) % L + L) % L - 450, y = h + (52 + hash(i, 132) * 44) * u, w = (190 + hash(i, 133) * 200) * u;
@@ -962,7 +1088,7 @@ function drawWater(x0, x1) {
   for (const w of waters) {
     if (!w.on || w.g1 < x0 || w.g0 > x1) continue;
     const a = w.g0 - cam.x - 6, b = w.g1 - cam.x + 6, y = w.y - cam.y, W = b - a, t = G.time, wake = R.ground && !R.dead && cellAt(R.x) === 3 ? R.x - cam.x : -9999;
-    const wave = x => Math.sin(x * .045 + cam.x * .045 + t * 2.4) * 1.6 + (x < wake && x > wake - 190 ? Math.sin((wake - x) * .13 - t * 9) * 5 * (1 - (wake - x) / 190) : 0);
+    const wave = x => G.world ? 0 : Math.sin(x * .045 + cam.x * .045 + t * 2.4) * 1.6 + (x < wake && x > wake - 190 ? Math.sin((wake - x) * .13 - t * 9) * 5 * (1 - (wake - x) / 190) : 0);
     ctx.fillStyle = C.water; ctx.beginPath(); ctx.moveTo(a, y + 130); for (let x = a; x < b; x += 12) ctx.lineTo(x, y + wave(x)); ctx.lineTo(b, y); ctx.lineTo(b, y + 130); ctx.fill();
     ctx.fillStyle = C.glint; ctx.beginPath();                    // broken reflections of the sky
     for (let i = 0; i < 26; i++) { const d = 8 + hash(i, 111) * 76, m = W * .5, half = m * Math.sqrt(Math.max(0, 1 - d / 105)) - 24, x = a + m + (hash(i, 112) * 2 - 1) * half, l = (16 + hash(i, 113) * 46) * (.6 + .4 * Math.sin(t * 1.6 + i * 2)); if (half > 20) ctx.rect(x - l / 2, y + d, l, 2.2); }
@@ -1050,7 +1176,16 @@ function drawBridge(c) {
 }
 const balloonY = o => o.y + Math.sin(G.time * 1.1 + o.x) * 5 + (o.hit > 0 ? Math.sin(o.hit * PI) * 16 : 0);
 const CLOTH = [['#d9543f', '#f6c667'], ['#1f7a86', '#f4e3bf'], ['#8c3a6b', '#f29a5c']];
+function drawOrb(o) {                                           // deep desert: a tethered bronze lantern
+  const x = o.x - cam.x, y = balloonY(o) - cam.y, sq = o.hit > 0 ? Math.sin(o.hit * PI) * .1 : 0, r = o.r;
+  ctx.save(); ctx.translate(x, y); ctx.scale(1 + sq, 1 - sq); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * .25, r * .9); ctx.lineTo(-r * .08, r * 6); ctx.moveTo(r * .25, r * .9); ctx.lineTo(r * .08, r * 6); ctx.stroke();
+  ctx.fillStyle = '#3a2419'; dot(0, 0, r); ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.clip(); ctx.fillStyle = '#7d5232'; dot(r * .3, -r * .26, r * .98); ctx.fillStyle = '#b07a48'; dot(r * .56, -r * .5, r * .72);
+  ctx.fillStyle = '#2a1810'; for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.ellipse(0, k * r * .4 - r * .08, r * 1.05, r * .035, 0, 0, TAU); ctx.fill(); } ctx.restore();
+  const g = .75 + .2 * Math.sin(G.time * 3 + o.x); for (let k = -2; k <= 2; k++) { const X = k * r * .34, q = r * .1 * (1 - Math.abs(k) * .16); stamp(glowEmber, X, r * .12, q * 3.4, g); ctx.fillStyle = '#ffdf9e'; ctx.beginPath(); ctx.ellipse(X, r * .12, q * .55, q * 1.2, 0, 0, TAU); ctx.fill(); }
+  ctx.strokeStyle = C.ink; ctx.lineWidth = r * .07; ctx.beginPath(); ctx.ellipse(0, r * .42, r * 1.22, r * .2, 0, 0, TAU); ctx.stroke(); ctx.restore();
+}
 function drawBalloon(o) {
+  if (G.world) return drawOrb(o);
   const x = o.x - cam.x, y = balloonY(o) - cam.y, sq = o.hit > 0 ? Math.sin(o.hit * PI) * .1 : 0, r = o.r, c = CLOTH[o.c];
   ctx.save(); ctx.translate(x, y); ctx.scale(1 + sq, 1 - sq);
   const skin = w => { ctx.moveTo(0, -r); ctx.bezierCurveTo(w * 1.32, -r, w * 1.28, r * .42, w * .2, r * 1.22); ctx.lineTo(-w * .2, r * 1.22); ctx.bezierCurveTo(-w * 1.28, r * .42, -w * 1.32, -r, 0, -r); };
@@ -1059,7 +1194,7 @@ function drawBalloon(o) {
   ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * .2, r * 1.22); ctx.lineTo(-r * .15, r * 1.55); ctx.moveTo(r * .2, r * 1.22); ctx.lineTo(r * .15, r * 1.55); ctx.stroke();
   ctx.fillRect(-r * .19, r * 1.53, r * .38, r * .28); stamp(glowEmber, 0, r * 1.3, r * (.62 + .1 * Math.sin(G.time * 11 + o.x)), .85); ctx.restore();
 }
-const FLAGC = ['#e4573d', '#f7c55b', '#2b8c94', '#f3ead6'];
+const FLAGC = ['#e4573d', '#f7c55b', '#2b8c94', '#f3ead6'], FLAGD = ['#a8392a', '#e6d3ad', '#5a3626', '#cf8a3f'];
 function drawFlags(f, x0, x1) {
   ctx.strokeStyle = C.ink; ctx.lineCap = 'round';
   ctx.lineWidth = 4; ctx.beginPath();
@@ -1070,7 +1205,7 @@ function drawFlags(f, x0, x1) {
   for (let i = a; i <= b; i++) { const x = f.x + i * 12, y = wireY(f, Math.min(x, f.x + f.len * f.n - .01)); if (i === a) ctx.moveTo(x - cam.x, y - cam.y); else ctx.lineTo(x - cam.x, y - cam.y); }
   ctx.stroke();
   for (let k = 0; k < 4; k++) {                                 // one path per color = fewer draw calls
-    ctx.fillStyle = FLAGC[k]; ctx.beginPath();
+    ctx.fillStyle = (G.world ? FLAGD : FLAGC)[k]; ctx.beginPath();
     for (let i = Math.floor(f.x + a * 12 - f.x) / 24 | 0; i < f.len * f.n / 24; i++) {
       if (i % 4 !== k) continue; const x = f.x + i * 24 + 4; if (x > x1) break;
       const y = wireY(f, x) - cam.y, s = Math.sin(G.time * 5 + i * .9) * 3.5; ctx.moveTo(x - cam.x, y); ctx.lineTo(x + 15 - cam.x, wireY(f, x + 15) - cam.y); ctx.lineTo(x + 7 + s - cam.x, y + 17);
@@ -1156,6 +1291,28 @@ function drawRider() {
   ctx.moveTo(sx - 1.6, sy - 16); ctx.quadraticCurveTo(sx + .4, sy - 19, sx + 4, sy - 18.4); ctx.moveTo(sx + 6, sy + 4); ctx.lineTo(sx + 10, sy + 6.4); ctx.lineTo(sx + 17, sy + 2.8 - sway); ctx.stroke(); ctx.globalAlpha = 1;
   ctx.restore();
 }
+function drawDeepProps(x0, x1) {                                // giant ribs, needle rocks, wind banners, dry grass
+  ctx.lineJoin = 'round';
+  for (const p of props) {
+    if (!p.on || p.x < x0 - 200 || p.x > x1 + 200) continue;
+    const x = p.x - cam.x, y = p.y - cam.y, s = p.s, w = Math.sin(G.time * 3 + p.x), up = d => heightAt(p.x + d) - cam.y + 8; ctx.fillStyle = ctx.strokeStyle = C.rock;
+    if (p.k === 3 || p.k === 0) for (let i = 0; i < 5; i++) { const q = 1 - Math.abs(i - 1.8) * .19, X = x + i * 21 * s, Y = up(i * 21 * s), H = 58 * s * q; ctx.beginPath(); ctx.moveTo(X - 3.4 * s, Y); ctx.quadraticCurveTo(X - 17 * s, Y - H * .75, X + 13 * s, Y - H); ctx.quadraticCurveTo(X - 7 * s, Y - H * .68, X + 3.4 * s, Y); ctx.fill(); }
+    else if (p.k === 4) { ctx.beginPath(); ctx.moveTo(x - 17 * s, up(-17 * s)); ctx.lineTo(x - 8 * s, y - 46 * s); ctx.lineTo(x - 1 * s, y - 72 * s); ctx.lineTo(x + 7 * s, y - 40 * s); ctx.lineTo(x + 20 * s, y - 25 * s); ctx.lineTo(x + 30 * s, up(30 * s)); ctx.fill(); }
+    else if (p.k === 6) {
+      ctx.lineWidth = 2.6 * s; ctx.beginPath(); ctx.moveTo(x, y + 6); ctx.lineTo(x + 2 * s, y - 74 * s); ctx.stroke(); ctx.fillStyle = '#a8392a';
+      ctx.beginPath(); ctx.moveTo(x + 2 * s, y - 73 * s); ctx.bezierCurveTo(x - 16 * s, y - (78 + w * 4) * s, x - 32 * s, y - (64 - w * 5) * s, x - 54 * s, y - (70 + w * 6) * s); ctx.bezierCurveTo(x - 34 * s, y - (52 - w * 5) * s, x - 18 * s, y - (62 + w * 4) * s, x + 2 * s, y - 55 * s); ctx.fill();
+    } else grass(x, y, s * .8, 6, w * 2 - 5);
+    ctx.lineCap = 'round';
+  }
+}
+function drawFrontDeep() {                                      // broken rock teeth sliding past the camera
+  const W = 420, off = cam.x * 1.45, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1, u = V.bg * (V.h > V.w ? 1.1 : .85); ctx.fillStyle = C.fg;
+  for (let c = c0; c <= c1; c++) {
+    const k = hash(c, 251), x = c * W - off + hash(c, 252) * 200, s = (.8 + hash(c, 253) * .7) * u, y = V.h + 6;
+    if (k < .45) { ctx.beginPath(); ctx.moveTo(x - 88 * s, y); ctx.lineTo(x - 60 * s, y - 34 * s); ctx.lineTo(x - 34 * s, y - 28 * s); ctx.lineTo(x - 14 * s, y - 72 * s); ctx.lineTo(x + 6 * s, y - 60 * s); ctx.lineTo(x + 24 * s, y - 26 * s); ctx.lineTo(x + 58 * s, y - 40 * s); ctx.lineTo(x + 94 * s, y); ctx.fill(); }
+    else if (k < .75) grass(x, y, s * 1.5, 9, Math.sin(G.time * 2.1) * 3 - 6 - S.storm * 12);
+  }
+}
 function drawFront() {                                          // dark plants close to the camera, moving faster than the ground
   const W = 330, off = cam.x * 1.45, c0 = Math.floor(off / W) - 1, c1 = Math.ceil((off + V.w) / W) + 1, u = V.bg;
   ctx.fillStyle = ctx.strokeStyle = C.fg; ctx.lineCap = 'round';
@@ -1176,7 +1333,7 @@ function drawStorm() {
     ctx.stroke(); ctx.globalAlpha = 1;
   }
   if (S.storm < .02) return;
-  ctx.globalAlpha = S.storm * .52; ctx.fillStyle = grad.storm; ctx.fillRect(0, 0, V.w, V.h);
+  ctx.globalAlpha = S.storm * (G.world ? .66 : .52); ctx.fillStyle = grad.storm; ctx.fillRect(0, 0, V.w, V.h);
   ctx.strokeStyle = C.rim; ctx.lineWidth = 1.6; ctx.globalAlpha = S.storm * .4; ctx.beginPath();
   for (let i = 0; i < 34; i++) { const L = V.w + 260, sp = 700 + hash(i, 96) * 700, x = L - ((G.time * sp + hash(i, 97) * L + cam.x * .6) % L) - 130, y = (hash(i, 98) * V.h + Math.sin(G.time * 2 + i) * 14); ctx.moveTo(x, y); ctx.lineTo(x + 40 + hash(i, 99) * 70, y - 4); }
   ctx.stroke(); ctx.globalAlpha = 1;
@@ -1190,14 +1347,14 @@ function draw() {
   drawCanyons(x0, x1, bot);
   for (const f of flags) if (f.on && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
   ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = 'round';
-  for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
+  if (G.world) drawDeepProps(x0, x1); else for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
   for (const o of balloons) if (o.on && o.x > x0 - 220 && o.x < x1 + 220) drawBalloon(o);
   for (const o of rocks) if (o.on && o.x > x0 - 40 && o.x < x1 + 40) drawRock(o);
   drawWater(x0, x1); drawTerrain(x0, x1, bot);
   for (const c of canyons) if (c.on && c.bridge && c.g1 > x0 && c.g0 < x1) drawBridge(c);
   for (const o of coins) if (o.on && o.x > x0 && o.x < x1) { const x = o.x - cam.x, y = o.y - cam.y + Math.sin(G.time * 3 + o.x * .03) * 2.5; stamp(glowEmber, x, y, 17, .7); ctx.fillStyle = '#fff0c2'; ctx.beginPath(); ctx.moveTo(x, y - 6.5); ctx.lineTo(x + 4.6, y); ctx.lineTo(x, y + 6.5); ctx.lineTo(x - 4.6, y); ctx.fill(); }
   drawTrail(); drawParticles(); drawScarf(); drawRider();
-  ctx.setTransform(k, 0, 0, k, 0, 0); drawFront(); drawStorm();
+  ctx.setTransform(k, 0, 0, k, 0, 0); (G.world ? drawFrontDeep : drawFront)(); drawStorm();
   // trick names go on last so nothing covers them
   const f = V.h > V.w ? 29 : 23; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(32,16,38,.6)'; ctx.fillStyle = '#fff';
   ctx.font = '600 ' + f + 'px "Avenir Next",Avenir,"Century Gothic",Futura,sans-serif';
@@ -1240,14 +1397,14 @@ function update(dt) {
   for (const o of balloons) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2.4);
   for (const l of labels) if (l.on && (l.t -= dt) <= 0) l.on = false;
   if (Math.random() < dt * (14 + S.storm * 50)) { const x = cam.x + Math.random() * V.w / cam.z; if (!cellAt(x)) puff(x, heightAt(x) - 2, rand(70, 170), rand(-26, -6) + slopeAt(x) * 90, rand(.8, 1.7), rand(1.6, 3.4), 3); }  // loose sand on the wind
-  stepScarf(dt); stepTrail(dt); stepCamera(dt); stepSky(dt);
+  stepScarf(dt); stepTrail(dt); stepCamera(dt); stepSky(dt); if (G.state !== 'over') stepBeast(dt);
   Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead, Math.max(S.storm, S.rain * .45), G.state !== 'over');
   if (R.dead && G.state === 'play' && R.deadT > 1.25) gameOver();
   if (G.state === 'play') hud(dt);
   if (G.state === 'over' && G.count < 1) { G.count = calm ? 1 : Math.min(1, G.count + dt * 1.6); put('oDist', Math.round(G.final * (1 - Math.pow(1 - G.count, 3))).toLocaleString('en-US')); }  // count up
 }
 /* HUD: the page text is only touched when a value really changed. */
-const el = {}; for (const id of ['hud', 'menu', 'pause', 'over', 'distN', 'score', 'combo', 'glide', 'glideF', 'glideL', 'hint', 'fade', 'why', 'oDist', 'oNew', 'oTrick', 'oCombo', 'oCoin', 'oTotal', 'bestM', 'zenB', 'soundB']) el[id] = $(id);
+const el = {}; for (const id of ['hud', 'menu', 'pause', 'over', 'distN', 'score', 'combo', 'glide', 'glideF', 'glideL', 'hint', 'fade', 'why', 'oDist', 'oNew', 'oTrick', 'oCombo', 'oCoin', 'oTotal', 'bestM', 'zenB', 'soundB', 'worldB', 'buzzB']) el[id] = $(id);
 const shown = {}; let hudT = 0, hintT = 0; const seen = {};
 function put(id, v) { if (shown[id] !== v) { shown[id] = v; el[id].textContent = v; } }
 function cls(id, c, on) { const k = id + c; if (shown[k] !== on) { shown[k] = on; el[id].classList.toggle(c, on); } }
@@ -1266,7 +1423,7 @@ function hud(dt) {
 function show(name) { for (const id of ['hud', 'menu', 'pause', 'over']) cls(id, 'on', id === name || (id === 'hud' && name === 'pause')); }
 function newWorld() {                                           // fresh dunes, rider at the top
   clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
-  cell.fill(0); carve.fill(0); tA.fill(0); S.stormOn = S.storm = 0; S.stormT = rand(35, 60);
+  cell.fill(0); carve.fill(0); tA.fill(0); S.stormOn = S.storm = 0; S.stormT = G.world ? rand(16, 28) : rand(35, 60);
   seg.type = PLAIN; seg.xa = 0; seg.xb = 0; genI = 0; pBase = 0;
   hgt.fill(dune(0)); slp.fill(0); nextSegment(0); segCount = 1; growTerrain(6000);
   Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, glide: false, dead: false, boost: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
@@ -1289,15 +1446,17 @@ function gameOver() {
 }
 function pause() { if (G.state !== 'play') return; G.state = 'pause'; release(); show('pause'); Snd.follow(0, 0, false, 0, false); if (Snd.ctx) Snd.ctx.suspend(); }
 function resume() { if (G.state !== 'pause') return; G.state = 'play'; show('hud'); Snd.unlock(); wake(); }
-function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, snd: Snd.on })); } catch (e) {} }
-function menuText() { put('bestM', G.best ? 'Longest ride ' + G.best.toLocaleString('en-US') + ' m' : ''); el.zenB.setAttribute('aria-checked', G.zen); put('soundB', Snd.on ? 'Sound on' : 'Sound off'); }
-try { const s = JSON.parse(localStorage.getItem('dunewake') || '{}'); G.best = +s.best || 0; G.zen = !!s.zen; Snd.on = s.snd !== false; } catch (e) {}
+function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, world: G.world, snd: Snd.on, buzz: Hap.on })); } catch (e) {} }
+function menuText() { put('bestM', G.best ? 'Longest ride ' + G.best.toLocaleString('en-US') + ' m' : ''); el.zenB.setAttribute('aria-checked', G.zen); put('worldB', 'World: ' + WORLDS[G.world].name); put('soundB', Snd.on ? 'Sound on' : 'Sound off'); put('buzzB', Hap.on ? 'Vibration on' : 'Vibration off'); el.buzzB.style.display = Hap.can() ? '' : 'none'; }
+try { const s = JSON.parse(localStorage.getItem('dunewake') || '{}'); G.best = +s.best || 0; G.zen = !!s.zen; G.world = s.world === 0 ? 0 : 1; Snd.on = s.snd !== false; Hap.on = s.buzz !== false; } catch (e) {}
 
 $('pauseB').onclick = pause; $('resumeB').onclick = resume; $('homeB').onclick = home; $('home2B').onclick = e => { e.stopPropagation(); home(); }; $('againB').onclick = again;
 el.over.addEventListener('click', e => { if (G.state === 'over' && !e.target.closest('button')) again(); });
 el.over.style.pointerEvents = 'none';
-cv.addEventListener('pointerup', () => { if (G.state === 'over') again(); else if (G.state === 'pause') resume(); });
+for (const el of pads) el.addEventListener('pointerup', () => { if (G.state === 'over') again(); else if (G.state === 'pause') resume(); });
+el.worldB.onclick = () => { setWorld(G.world ? 0 : 1); stepSky(0); menuText(); save(); };
 el.zenB.onclick = () => { G.zen = !G.zen; menuText(); save(); };
+el.buzzB.onclick = () => { Hap.on = !Hap.on; Hap.setup(); menuText(); save(); };
 el.soundB.onclick = () => { Snd.toggle(); menuText(); save(); };
 document.addEventListener('visibilitychange', () => { if (document.hidden) { pause(); if (Snd.ctx) Snd.ctx.suspend(); } else if (G.state !== 'pause') { Snd.unlock(); wake(); } });
 // Safety net: if iOS still hasn't given us the full screen after 2.5 seconds, fit inside what we have
@@ -1343,7 +1502,7 @@ function frame(t) {
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
   try { navigator.serviceWorker.register('sw.js').catch(() => {}); } catch (e) {}
 }
-resize(); newWorld(); stepSky(0); menuText(); wake();
+Hap.setup(); setWorld(G.world); resize(); newWorld(); stepSky(0); menuText(); wake();
 /*TEST*/
 })();
 </script>
