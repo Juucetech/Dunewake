@@ -49,6 +49,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 #glideL.on{opacity:1}
 #pauseB{position:absolute;top:calc(var(--t) + 6px);right:calc(var(--r) + 8px);width:48px;height:48px;display:grid;place-items:center}
 #pauseB svg{width:20px;height:20px;fill:#fff}
+#dist,#score,#glide{transition:opacity 1.4s}.hush #dist,.hush #score,.hush #glide,.hush #glideL.on{opacity:.3}
 #hint{position:absolute;left:50%;top:25%;transform:translateX(-50%);width:max-content;max-width:86%;padding:8px 18px;border-radius:22px;background:rgba(32,16,38,.55);text-align:center;font-size:18px;opacity:0;transition:opacity .4s}
 #hint.on{opacity:1}
 .zen #score,.zen #combo,.zen #dist,.zen #glide,.zen #glideL{display:none}
@@ -81,6 +82,7 @@ button:focus-visible{outline:2px solid #fff;outline-offset:3px}
 .card dd{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
 .main{display:block;width:100%;min-height:52px;border-radius:26px;background:#ffd9a0;color:#3a1730;font-weight:600;font-size:18px}
 .sub{min-height:48px;padding:0 16px;font-size:16px}
+#fps{font-size:14px;opacity:.75;margin:2px 0 12px}
 .row{flex-wrap:wrap;display:flex;justify-content:center;gap:8px;margin-top:4px}
 button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 .card{transform:translateY(22px) scale(.97);transition:transform .45s cubic-bezier(.2,.9,.3,1.15)}
@@ -89,7 +91,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 #fade{position:absolute;inset:0;background:#2a1430;opacity:0;pointer-events:none;transition:opacity .16s}
 #fade.on{opacity:1}
 .short #menu h1{margin-top:6px;font-size:60px}.short #menu p.go{margin-top:8px}
-.short .how{grid-auto-flow:column;gap:22px}.short .low{gap:7px}
+.short .how{display:flex;flex-wrap:wrap;justify-content:center;gap:2px 20px}.short .low{gap:7px}
 .short .card{padding:12px 22px 4px}.short .big{font-size:40px;margin-top:0}.short .card dl{margin:4px 0 8px;gap:1px 12px;font-size:15px}.short .main{min-height:46px}.short #over .sub{min-height:44px}
 @media(prefers-reduced-motion:reduce){*,*::before,*::after{transition:none!important;animation:none!important}}
 </style>
@@ -112,17 +114,17 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 </div>
 
 <div id="menu" class="layer on">
-  <div id="ver">Version 4</div>
+  <div id="ver">Version 13</div>
   <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
   <div class="low">
     <div id="bestM"></div><div class="turn">Turn off rotation lock and hold your phone sideways</div>
-    <ul class="how"><li><b>Tap</b> to jump</li><li><b>Hold in the air</b> to backflip</li><li><b>Swipe down in the air</b> to glide</li></ul>
+    <ul class="how"><li><b>Tap</b> to jump</li><li><b>Hold in the air</b> to backflip</li><li><b>Swipe down</b> to glide</li></ul>
     <div class="row"><button id="worldB" class="sw">World: Deep desert</button><button id="zenB" class="sw" role="switch" aria-checked="false"><i></i>Zen Mode</button></div>
   </div>
 </div>
 
 <div id="pause" class="layer mid"><div class="card">
-  <h2>Paused</h2><p style="height:14px"></p>
+  <h2>Paused</h2><p id="fps"></p>
   <button id="resumeB" class="main">Keep riding</button>
   <div class="row"><button id="soundB" class="sub">Sound on</button><button id="buzzB" class="sub">Vibration on</button><button id="homeB" class="sub">Start screen</button></div>
 </div></div>
@@ -158,7 +160,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 /* ---------- 1. Settings and helpers ---------- */
 const BODY = 0.53;       // rider drawing size
 const DROP = 0.33;       // average steepness of the desert
-const VERSION = 'Version 4';   // shown on the start screen; raise it with every update
+const VERSION = 'Version 13';   // shown on the start screen; raise it with every update
 const TUNE = {
   gravity: 670,         // pull while in the air
   slopePull: 620,       // how hard a slope speeds you up or slows you down
@@ -173,6 +175,7 @@ const TUNE = {
   perfectAngle: 0.2,    // land within ~11 degrees = speed boost
   glideTime: 4.6,
   unitsPerMeter: 22,
+  cleanBoost: 1.8,      // seconds of smashing after a clean landing
   phaseMeters: 400      // distance for each of the 7 sky moods
 };
 const PI = Math.PI, TAU = PI * 2;
@@ -201,11 +204,12 @@ const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const STEP = 12, RING = 1024, MASK = RING - 1;
 const hgt = new Float64Array(RING);   // height at each point
 const slp = new Float32Array(RING);   // slope at each point
-const cell = new Uint8Array(RING);    // piece between point i and i+1: 0 sand, 1 open canyon, 2 bridge, 3 water
+const cell = new Uint8Array(RING);    // piece between point i and i+1: 0 sand, 1 open canyon, 2 bridge, 3 water, 4 soft sand
 const carve = new Uint8Array(RING);   // did the board touch here? (draws the groove)
 let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0;
 const seg = { type: 0, xa: 0, xb: 0, ya: 0, yb: 0, g0: 0, g1: 0, kick: 0, kLen: 0, far: 0, n: 0, dip: 0 };
-const PLAIN = 0, ROCKS = 1, RAMP = 2, FLAGS = 3, CANYON = 4, BRIDGE = 5, WATER = 6;
+const PLAIN = 0, ROCKS = 1, RAMP = 2, FLAGS = 3, CANYON = 4, BRIDGE = 5, WATER = 6,
+  SOFT = 7, GATE = 8, STONES = 9, WIND = 10, QUIET = 11;       // these only appear further into a ride
 const noSand = i => { const c = cell[i & MASK]; return c === 1 || c === 2; };   // no sand here
 
 // The natural dunes: a steady downhill + layered sine waves + noise.
@@ -228,7 +232,14 @@ function shape(x) {
     if (x > seg.g0) d = x < seg.g1 ? top : top + (d - top) * smooth((x - seg.g1) / (seg.xb - seg.g1 - 120));
     return lerp(base, d, w);
   }
+  if (seg.type === QUIET) return lerp(base, d + 24 * Math.sin((x - seg.xa) / 300), w);   // long gentle rollers
+  if (seg.type === SOFT || seg.type === GATE || seg.type === WIND) return lerp(base, d, w);
   const k = clamp((x - (seg.g0 - seg.kLen)) / seg.kLen, 0, 1);
+  if (seg.type === STONES && x > seg.g0) {                      // giant steps: gap, flat top, gap, flat top, gap
+    const lip = line(seg.g0) - seg.kick, u = x - seg.g0, j = Math.floor(u / SPAN), f = u - j * SPAN;
+    if (x >= seg.g1) return lerp(base, d + (lip + 300 - line(seg.g1)) * (1 - smooth((x - seg.g1) / 420)), w);
+    return lip + 100 * (f < HOLE ? j + f / HOLE : j + 1);
+  }
   if (x <= seg.g0) d -= seg.kick * k * k * (1.35 - .35 * k);     // the upward lip, eased near the top
   else if (seg.type === CANYON || seg.type === BRIDGE) {
     if (x < seg.g1) {
@@ -242,19 +253,36 @@ function shape(x) {
   }
   return lerp(base, d, w);
 }
+const HOLE = 156, SPAN = 456;                                   // stepping stones: gap width, and gap + stone
+function cellFor(x) {
+  if (x < seg.g0 || x >= seg.g1) return 0;
+  if (seg.type >= CANYON && seg.type <= WATER) return seg.type - CANYON + 1;
+  return seg.type === SOFT ? 4 : seg.type === STONES && (x - seg.g0) % SPAN < HOLE ? 1 : 0;
+}
+let lastQuiet = 0, lastType = 0;
+// Picks from a list like [thing, weight, thing, weight...]. A bigger weight is picked more often.
+function pick(list) {
+  let sum = 0; for (let i = 1; i < list.length; i += 2) if (list[i - 1] !== lastType) sum += list[i];
+  let q = Math.random() * sum; for (let i = 1; i < list.length; i += 2) if (list[i - 1] !== lastType && (q -= list[i]) <= 0) return list[i - 1];
+  return list[0];
+}
 const snap = x => Math.round(x / STEP) * STEP;
 function nextSegment(x) {
   const hard = clamp((x - startX) / TUNE.unitsPerMeter / 2600, 0, 1), r = Math.random();
   segCount++;
   let type;
   if (segCount < 3 || x < startX + 750) { type = PLAIN; segCount = Math.min(segCount, 3); }   // a calm first few seconds
-  else if (genZen) type = r < .26 ? PLAIN : r < .48 ? RAMP : r < .68 ? FLAGS : r < .84 ? WATER : BRIDGE;
-  else if (segCount - lastBig > 1 && r < .5) {                  // big set pieces are never back to back
-    const q = Math.random();
-    type = q < .27 ? RAMP : q < .48 ? FLAGS : q < .72 ? CANYON : q < .87 ? WATER : BRIDGE;
-  } else type = r < .62 ? PLAIN : ROCKS;
-  if (!genZen && type === PLAIN && x > startX + 750 && Math.random() < .35 + hard * .45 && segCount > 4) type = ROCKS;
-  if (type >= RAMP) lastBig = segCount;
+  else {
+    // How far you have come decides what can show up, so the desert keeps changing.
+    const m = (x - startX) / TUNE.unitsPerMeter, since = segCount - lastQuiet;
+    const danger = () => pick([ROCKS, 40, SOFT, m > 200 ? 22 : 0, GATE, m > 400 ? 17 : 0]);
+    if (m > 180 && since > (genZen ? 5 : 7) && lastType !== STONES) { type = QUIET; lastQuiet = segCount; }
+    else if (genZen) type = pick([PLAIN, 24, RAMP, 22, FLAGS, 20, WATER, 16, BRIDGE, 14, WIND, 18]);
+    else if (segCount - lastBig > 1 && r < .55) type = pick([RAMP, 24, FLAGS, 20, CANYON, 20, WATER, 13, BRIDGE, 12, WIND, m > 280 ? 18 : 0, STONES, m > 550 ? 18 : 0]);
+    else type = Math.random() < .5 - hard * .2 ? PLAIN : danger();
+    if (type >= RAMP && type !== SOFT && type !== GATE) lastBig = segCount;
+  }
+  lastType = type;
 
   const s = seg; s.type = type; s.xa = x; s.kick = 0; s.kLen = 280; s.far = 0; s.n = 0; s.dip = 260;
   let len = 600;
@@ -265,6 +293,11 @@ function nextSegment(x) {
   if (type === CANYON) { const wide = Math.random() < .5, w = wide ? 700 : rand(290, 350) + hard * rand(30, 150); s.n = wide ? 1 : 0; s.g0 = x + 640; s.g1 = s.g0 + w; s.kick = 100; s.far = 55; len = 640 + w + 680; }
   if (type === BRIDGE) { const w = rand(460, 760); s.g0 = x + 440; s.g1 = s.g0 + w; len = 440 + w + 440; }
   if (type === WATER) { const w = rand(700, 1100); s.g0 = x + 400; s.g1 = s.g0 + w; len = 400 + w + 1000; }
+  if (type === SOFT) { s.g0 = x + 520; s.g1 = s.g0 + rand(260, 360); len = 1350; }
+  if (type === GATE) { s.n = Math.random() < hard * .6 ? 2 : 1; s.g0 = s.g1 = x + 860; len = 1300 + (s.n - 1) * 620; }
+  if (type === STONES) { s.kick = 40; s.kLen = 240; s.g0 = snap(x + 640); s.g1 = s.g0 + SPAN * 2 + HOLE; len = 640 + SPAN * 2 + HOLE + 760; }
+  if (type === WIND) { s.g0 = s.g1 = x + 560; len = 2000; }
+  if (type === QUIET) { len = rand(2300, 2900); s.g0 = s.g1 = x + len; }
   s.g0 = snap(s.g0); s.g1 = snap(s.g1); s.xb = snap(x + len);
   s.ya = dune(s.xa); s.yb = dune(s.xb);
 }
@@ -273,7 +306,8 @@ function furnish() {
   const s = seg, L = s.xb - s.xa;
   for (let i = 0; i < 4; i++) {                                 // scenery
     const x = s.xa + Math.random() * L;
-    if (s.type >= CANYON && x > s.g0 - 60 && x < s.g1 + 60) continue;
+    const room = s.type === GATE ? 170 : 60, end = s.g1 + (s.type === GATE ? (s.n - 1) * 620 : 0);
+    if (s.type >= CANYON && x > s.g0 - room && x < end + room) continue;
     if (Math.random() < .75) { const k = Math.random() * 7 | 0; addProp(x, k, k > 2 ? rand(1.7, 3.1) : k === 0 ? rand(1, 2.6) : rand(.6, 1.1)); }
   }
   if (s.type === PLAIN) {
@@ -313,6 +347,19 @@ function furnish() {
     // (in the deep desert the same pool is drawn as a lake of smooth glass)
     addProp(s.g0 - 60, 3, 2.7); addProp(s.g0 - 120, 6, 2.1); addProp(s.g1 + 50, 4, 2.2);
   }
+  if (s.type === GATE) for (let i = 0; i < s.n; i++) addGate(s.g0 + i * 620);
+  if (s.type === STONES) {
+    addCanyon(s.g0, s.g1, heightAt(s.g0), heightAt(s.g1), 0);
+    for (let j = 0; j < 2; j++) for (let k = 0; k < 3; k++) addCoin(s.g0 + j * SPAN + HOLE + 90 + k * 60, heightAt(s.g0 + j * SPAN + HOLE + 90) - 24);
+  }
+  if (s.type === WIND) {
+    const o = take(winds); o.x = s.g0; o.w = 380; o.used = false;
+    for (let k = 0; k < 8; k++) { const x = s.g0 + 90 + k * 62; addCoin(x, heightAt(x) - 90 - Math.sin(k / 7 * PI) * 130 - k * 9); }
+  }
+  if (s.type === QUIET) {                                       // nothing to dodge: a herd, birds, floating lights and a slow line of embers
+    const o = take(quiets); o.x0 = s.xa; o.x1 = s.xb; o.herd = s.xa + L * .3; o.pace = 0; o.birds = s.xa + L * .72; o.fly = -1; o.n = 4 + (Math.random() * 3 | 0);
+    for (let k = 0; k < 18; k++) { const x = s.xa + L * .16 + k * 92; if (x < s.xb - 100) addCoin(x, heightAt(x) - 30 - 15 * Math.sin(k * .8)); }
+  }
   if (s.type === FLAGS) {
     const y = heightAt(s.g0) - 44, drop = (s.yb - s.ya) / L * .85;
     addFlags(s.g0 + 26, y, 310, s.n, drop);
@@ -325,7 +372,7 @@ function growTerrain(toX) {
     const i = genI & MASK, p = (genI - 1) & MASK, q = (genI - 2) & MASK;
     hgt[i] = shape(x);
     carve[i] = 0;
-    cell[i] = seg.type >= CANYON && x >= seg.g0 && x < seg.g1 ? seg.type - CANYON + 1 : 0;
+    cell[i] = cellFor(x);
     // slope of the previous point; at a canyon edge only look at the sand side
     const a = (hgt[p] - hgt[q]) / STEP, b = (hgt[i] - hgt[p]) / STEP;
     slp[p] = noSand(genI - 2) === noSand(genI - 1) ? (a + b) / 2 : cell[p] ? a : b;
@@ -342,21 +389,41 @@ function cellAt(x) { return cell[Math.floor(x / STEP) & MASK]; }
    slot, so no garbage piles up and Safari never pauses mid-run to clean up. */
 function pool(n, make) { const a = []; for (let i = 0; i < n; i++) a.push(make()); a.next = 0; return a; }
 function take(p) { const o = p[p.next]; p.next = (p.next + 1) % p.length; o.on = true; return o; }
-const rocks = pool(20, () => ({ on: false, x: 0, y: 0, r: 0, s: 0 }));
+const rocks = pool(20, () => ({ on: false, x: 0, y: 0, r: 0, s: 0, past: false }));
 const coins = pool(260, () => ({ on: false, x: 0, y: 0 }));
 const balloons = pool(10, () => ({ on: false, x: 0, y: 0, r: 0, hit: 0, c: 0 }));
 const flags = pool(6, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0 }));
 const waters = pool(5, () => ({ on: false, g0: 0, g1: 0, y: 0 }));
+const gates = pool(4, () => ({ on: false, x: 0, y: 0, a: 0, broken: false }));
+const winds = pool(4, () => ({ on: false, x: 0, w: 0, used: false }));
+const quiets = pool(3, () => ({ on: false, x0: 0, x1: 0, herd: 0, pace: 0, birds: 0, fly: -1, n: 0 }));
+function addGate(x) { const o = take(gates); o.x = x; o.y = heightAt(x); o.a = Math.atan(slopeAt(x)); o.broken = false; }
 const canyons = pool(6, () => ({ on: false, g0: 0, g1: 0, y0: 0, y1: 0, bridge: 0 }));
 const props = pool(50, () => ({ on: false, x: 0, y: 0, k: 0, s: 1 }));
-const labels = pool(6, () => ({ on: false, x: 0, y: 0, t: 0, txt: '' }));
-function addRock(x, y, r) { const o = take(rocks); o.x = x; o.y = y; o.r = r; o.s = Math.random() * 99 | 0; }
+function addRock(x, y, r) { const o = take(rocks); o.x = x; o.y = y; o.r = r; o.s = Math.random() * 99 | 0; o.past = false; }
 function addCoin(x, y) { const o = take(coins); o.x = x; o.y = Math.min(y, heightAt(x) - 16); }
 function addBalloon(x, top, r) { const o = take(balloons); o.x = x; o.y = top + r; o.r = r; o.hit = 0; o.c = Math.random() * 3 | 0; }
 function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; }
 function addCanyon(g0, g1, y0, y1, b) { const o = take(canyons); o.g0 = g0; o.g1 = g1; o.y0 = y0; o.y1 = y1; o.bridge = b; }
 function addProp(x, k, s) { const o = take(props); o.x = x; o.y = heightAt(x); o.k = k; o.s = s; }
-function addLabel(txt) { const o = take(labels); o.txt = txt; o.x = R.x; o.y = R.y - 74; o.t = 1.3; }
+/* Trick names. Only one is ever on screen: new ones wait in line, and a name that waited too long is dropped.
+   They also wait while a hint is showing. */
+const Msg = { txt: '', t: 0, age: 0, line: [] };
+function say(txt) {
+  if (Msg.txt === txt && Msg.age < .6) { Msg.t = 1.25; return; }
+  if (Msg.line.some(m => m.txt === txt)) return;
+  Msg.line.push({ txt, at: G.time }); if (Msg.line.length > 2) Msg.line.shift();
+}
+function stepMsg(dt) {
+  if (Msg.txt) {
+    Msg.t -= dt; Msg.age += dt;
+    if (Msg.line.length && Msg.age > .65) Msg.t = Math.min(Msg.t, .15);      // someone is waiting: finish up
+    if (Msg.t <= 0) Msg.txt = '';
+  }
+  while (Msg.line.length && G.time - Msg.line[0].at > 2.2) Msg.line.shift();
+  if (!Msg.txt && Msg.line.length && hintT <= 0) { Msg.txt = Msg.line.shift().txt; Msg.t = 1.25; Msg.age = 0; }
+}
+function clearMsg() { Msg.txt = ''; Msg.line.length = 0; }
 function wireY(f, x) {                                          // height of a flag line, sagging between poles
   const u = (x - f.x) / f.len, t = u - Math.floor(u);
   return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * 15;
@@ -372,7 +439,7 @@ function puff(x, y, vx, vy, life, size, kind) {                 // kind: 0 sand,
 function burst(n, x, y, vx, spread, kind, size) {
   for (let i = 0; i < n; i++) puff(x + rand(-8, 8), y + rand(-4, 4), vx + rand(-spread, spread), rand(-spread * 1.3, spread * .15), rand(.4, .95), rand(size * .5, size), kind);
 }
-function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, props, labels]) for (const o of p) o.on = false; pT.fill(0); }
+function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, gates, winds, quiets, props]) for (const o of p) o.on = false; pT.fill(0); }
 
 /* ---------- 4. Sound ---------- */
 const Snd = {
@@ -470,29 +537,35 @@ const Snd = {
    Android: the page can ask for any buzz pattern (on, off, on... in milliseconds).
    iPhone: Apple never added that. The only thing that ticks is a real on/off switch, so an invisible label
    covers the screen, and each tap of your finger also flips a hidden switch. Newer iOS versions only tick
-   for real taps; older ones also allow the code to flip it, so buzz() tries that too. */
+   for real taps; older ones also allow the code to flip it, so buzz() tries that too.
+   Mac-built app: the page sends a short message like {name: 'crash', power: 1} and the app's Swift code
+   (Haptics.swift) plays it on the phone's real vibration motor. */
 const Hap = {
   on: true, iphone: /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1), last: 0,
-  can() { return this.iphone || (!!navigator.vibrate && matchMedia('(pointer: coarse)').matches); },
-  buzz(pattern, gap) {
+  app: window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.haptic,   // only exists inside our own app
+  can() { return !!this.app || this.iphone || (!!navigator.vibrate && matchMedia('(pointer: coarse)').matches); },
+  send(name, power) { if (this.app && this.on && G.state === 'play') this.app.postMessage({ name, power: clamp(power, 0, 1) }); },
+  buzz(pattern, gap, name, power) {
+    if (this.app) { if (name) this.send(name, power === undefined ? 1 : power); return; }
     const now = performance.now(); if (!this.on || G.state !== 'play' || now - this.last < (gap || 60)) return; this.last = now;
     if (this.iphone) { if (navigator.userActivation && navigator.userActivation.isActive) $('pad').click(); }
     else if (navigator.vibrate) navigator.vibrate(pattern);
   },
-  setup() { $('pad').style.display = this.iphone && this.on ? 'block' : 'none'; }
+  setup() { $('pad').style.display = this.iphone && this.on && !this.app ? 'block' : 'none'; }
 };
 
 /* ---------- 5. Rider ---------- */
 const R = {
   x: 0, y: 0, vx: 0, vy: 0, v: 0, ang: 0, spin: 0, turned: 0,
   ground: true, wire: null, glide: false, dead: false, why: '',
-  air: 0, coyote: 0, boost: 0, push: 0, show: 0, bend: 0, crouch: 0, tuck: 0, wing: 0, grindT: 0, grindN: 0,
+  air: 0, coyote: 0, boost: 0, boostFull: 1, lit: 0, push: 0,
+  place: '', gap: false, links: 0,   // what this flight has been through so far show: 0, bend: 0, crouch: 0, tuck: 0, wing: 0, grindT: 0, grindN: 0,
   bx: 0, by: 0, bvx: 0, bvy: 0, ba: 0,                          // the loose board after a wipeout
   deadT: 0, spray: 0
 };
 const G = {                                                     // the current run
   state: 'menu', world: 1, zen: false, x0: 0, coins: 0, coinRun: 0, coinT: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1,
-  charge: 0, glideReady: false, best: 0, sky: 0, shake: 0, time: 0, hinted: 0, overAt: 0
+  charge: 0, glideReady: false, best: 0, sky: 0, quiet: 0, shake: 0, time: 0, hinted: 0, overAt: 0
 };
 const I = { down: false, t: 0, lastTap: -9, tapAge: 9, sx: 0, sy: 0, used: false };
 const meters = () => Math.max(0, Math.floor((R.x - G.x0) / TUNE.unitsPerMeter));
@@ -501,19 +574,22 @@ const peaceful = () => G.zen || G.state === 'menu';
 function trick(points, name, multUp, charge) {
   if (G.state !== 'play') return;
   G.charge = Math.min(1, G.charge + charge);
-  if (G.charge >= 1 && !G.glideReady) { G.glideReady = true; if (!G.zen) hint('Swipe down in the air to glide', 'glide'); }
+  if (G.charge >= 1 && !G.glideReady) G.glideReady = true;
   if (G.zen) return;
-  G.chain += points; if (multUp) G.mult++;
+  G.chain += points; G.mult += +multUp;
   if (G.mult > G.bestMult) G.bestMult = G.mult;
   G.chainT = 2.4;
-  if (name) addLabel(name);
+  if (name) say(name);
 }
 function bank() { G.tricks += G.chain * G.mult; G.chain = 0; G.mult = 1; }
 
+// Call at every take-off. place = where you took off from.
+function takeOff(place) { R.place = place; R.gap = false; }
 function jump(power) {
+  takeOff(R.wire || (R.coyote > 0 && R.place === 'Flag') ? 'Flag' : '');
   R.vy = Math.max(R.vy - power, -900); R.ground = false; R.wire = null; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = 0; R.bend = -7;
   burst(7, R.x - 10, R.y, R.vx * .3, 60, 0, 3.4);
-  Snd.thud(.16, 700, .14); if (!Hap.iphone) Hap.buzz(12);      // iPhones already tick from the tap itself
+  Snd.thud(.16, 700, .14); if (Hap.app || !Hap.iphone) Hap.buzz(12, 60, 'jump', .5);      // iPhones already tick from the tap itself
 }
 function press() {
   I.down = true; I.t = 0; I.used = false; I.tapAge = 0;
@@ -541,9 +617,11 @@ function crash(why) {
   if (R.ground) { R.vx = R.v * Math.cos(R.ang); R.vy = -170; }
   R.ground = false; R.spin = 8; R.vx *= .7;
   R.bx = R.x; R.by = R.y - 4; R.bvx = R.vx * 1.15; R.bvy = -300; R.ba = R.ang;
-  burst(26, R.x, R.y, R.vx * .5, 150, 0, 6); Hap.buzz([60, 40, 100], 1);
+  burst(26, R.x, R.y, R.vx * .5, 150, 0, 6); Hap.buzz([60, 40, 100], 1, 'crash');
   Snd.thud(.6, 1100, .5); G.shake = calm ? 0 : 9; bank();
 }
+// A new boost only counts if it is longer than what you have left.
+function addBoost(sec) { if (sec >= R.boost) R.boost = R.boostFull = sec; }
 // Touching down on sand or on a flag line.
 function land(surface, onWire) {
   const off = Math.abs(wrapA(R.ang - surface));
@@ -559,20 +637,29 @@ function land(surface, onWire) {
   R.push += full - now; R.v = Math.max(now, TUNE.minSpeed * .8);
   const hit = Math.abs(-R.vx * s + R.vy * c);
   R.ang = surface; R.spin = 0; R.turned = 0; R.bend += clamp(hit / 45, 2, 11); R.glide = false;
+  // Add up everything this flight did. Only special tricks get a name on screen, to keep things calm.
+  const where = R.place === 'Flag' ? 'Flag' : R.gap ? 'Canyon' : '', links = R.links + (flips > 0);   // links = tricks in a row without touching the sand
+  R.links = onWire ? links + 1 : 0;
   if (flips > 0) {
-    trick(100 * flips * flips, flips === 1 ? 'Backflip' : flips === 2 ? 'Double backflip' : flips + '× backflip', true, .5 * flips);
-    R.push += 110 * flips; R.boost = Math.max(R.boost, 2.2 + flips * .5); Snd.flip(flips); Hap.buzz([20, 40, 35], 1);
+    let name = flips === 1 ? 'Backflip' : flips === 2 ? 'Double backflip' : flips + '× backflip';
+    if (where) name = where + ' ' + (flips > 2 ? name : name[0].toLowerCase() + name.slice(1));
+    trick(100 * flips * flips + (where === 'Flag' ? 80 : where ? 120 : 0), where || flips > 1 ? name : '', where ? 2 : 1, .5 * flips);
+    R.push += 110 * flips; addBoost(2.2 + flips * .5); Snd.flip(flips); Hap.buzz([20, 40, 35], 1, 'flip', .55 + flips * .2);
   } else if (big && off < TUNE.perfectAngle && !onWire) {
-    trick(20, 'Clean landing', false, .12);
-    R.push += 35; R.boost = Math.max(R.boost, .9); Snd.perfect(); Hap.buzz(18);
+    trick(20, '', false, .12);
+    R.push += 35; addBoost(TUNE.cleanBoost); Snd.perfect(); Hap.buzz(18, 60, 'clean', .7);
   }
+  if (!onWire && links >= 3) { trick(60 * links, 'Sky chain: ' + links + ' in a row', true, .2); Snd.bounce(); }
+  R.gap = false;
   const wet = !onWire && cellAt(R.x) === 3;
+  if (!onWire && R.air > .12) Hap.send('land', hit / 520);       // app only: harder landing = harder thump
   if (!onWire) { burst(Math.min(wet ? 26 : 16, 4 + hit / (wet ? 20 : 40) | 0), R.x, R.y, R.v * .4, 70 + hit * (wet ? .3 : .12), wet ? 4 : 0, 4.4); if (big) Snd.thud(clamp(hit / 1400, .08, .3), 480, .2); }
   return true;
 }
 
 function stepRider(dt) {
   if (R.dead) return stepDead(dt);
+  if (!R.wire) stepWind(dt);
   R.boost = Math.max(0, R.boost - dt); I.t += dt; I.tapAge += dt;
   if (R.ground || R.wire) { const d = R.push * Math.min(1, 4 * dt); R.push -= d; R.v = Math.min(R.v + d, TUNE.maxSpeed); }  // speed boosts pour in over about half a second
   if (R.wire) return stepWire(dt);
@@ -580,22 +667,34 @@ function stepRider(dt) {
     const a = Math.atan(slopeAt(R.x));
     let acc = TUNE.slopePull * Math.sin(a) - TUNE.drag * R.v * R.v - TUNE.rub;
     if (R.boost > 0) acc += 150;
-    if (R.v < TUNE.minSpeed) acc += (TUNE.minSpeed - R.v) * 5 + 120;
+    if (cellAt(R.x) === 4 && R.boost <= 0) acc -= Math.max(0, R.v - 210) * 3.4;   // soft sand drags you down, unless you are boosted
+    else if (R.v < TUNE.minSpeed) acc += (TUNE.minSpeed - R.v) * 5 + 120;
     R.v = clamp(R.v + acc * dt, 60, TUNE.maxSpeed);
     R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a);
     R.x += R.vx * dt;
     const c = cellAt(R.x), falls = R.vx * slopeAt(R.x);         // how fast the ground is dropping under you
     if (c === 1 || falls > R.vy + TUNE.gravity * TUNE.stick * dt) { // ground dropped away: you are flying
-      R.y += R.vy * dt; R.ground = false; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = .13;
+      R.y += R.vy * dt; R.ground = false; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = .13; takeOff('');
     } else {
       R.y = heightAt(R.x); R.ang = Math.atan(slopeAt(R.x));
       const wet = c === 3;
+      if (c === 2 && Math.floor(R.x / 28) !== Math.floor((R.x - R.vx * dt) / 28)) Hap.send('plank', .4);   // app only: feel each plank
       if (!c) carve[Math.floor(R.x / STEP) & MASK] = 1;
       R.spray += dt * R.v * .2;
       while (R.spray > 1) { R.spray--; if (wet) puff(R.x - 14, R.y - 2, R.vx * rand(.1, .75), -rand(50, 110 + R.v * .28), rand(.35, .8), rand(1.6, 4), 4); else { const k = Math.random(); puff(R.x - 8, R.y - 1, R.vx * (.2 + k * .5), R.vy * (.2 + k * .5) - rand(12, 34 + R.v * .11), rand(.3, .85), rand(2, 3 + R.v * .008), 0); } }
     }
   } else stepAir(dt);
   if (!R.dead) hits();
+}
+// A column of rising air: it picks you up gently, holds you, then lets you float out the other side.
+function stepWind(dt) {
+  for (const o of winds) {
+    if (!o.on || R.x < o.x || R.x > o.x + o.w) continue;
+    if (R.ground) { R.ground = false; R.vy = Math.min(R.vy, 0) - 90; R.air = 0; R.turned = 0; R.spin = 0; takeOff(''); }
+    if (!o.used) { o.used = true; Snd.note(2, .1, 2, 0, true); Snd.note(5, .08, 2.4, .25, true); Hap.send('land', .15); G.charge = Math.min(1, G.charge + .15); }
+    const alt = heightAt(R.x) - R.y, lift = clamp(1 - (alt - 170) / 150, -.15, 1);
+    R.vy += (-250 * lift - R.vy) * Math.min(1, 3.4 * dt) - TUNE.gravity * dt * (R.glide ? 0 : 1);   // cancel gravity and ease toward a slow rise
+  }
 }
 function stepAir(dt) {
   const px = R.x, py = R.y;
@@ -625,13 +724,14 @@ function stepAir(dt) {
     if (!f.on || R.x < f.x || R.x > f.x + f.len * f.n) continue;
     const w = wireY(f, R.x), w0 = wireY(f, Math.max(px, f.x)), sl = (wireY(f, R.x + 2) - w) / 2;
     if (py <= w0 + 5 && R.y >= w - 3 && R.vy > sl * R.vx) {
-      if (land(Math.atan(sl), true)) { R.wire = f; R.y = w; R.grindT = 0; R.grindN = 0; trick(30, 'Flag grind', true, .1); Snd.grind(0); }
+      if (land(Math.atan(sl), true)) { R.wire = f; R.y = w; R.grindT = 0; R.grindN = 0; trick(30, '', true, .1); Snd.grind(0); }
       return;
     }
   }
   const c = cellAt(R.x);
   if (c === 1) {
-    if (R.y > heightAt(R.x) + 460) { R.dead = true; R.deadT = 1; R.why = 'Fell into the canyon'; bank(); }
+    R.gap = true;
+    if (R.y > heightAt(R.x) + 460) { R.dead = true; R.deadT = 1; R.why = 'Fell into the canyon'; Hap.send('crash', .8); bank(); }
     return;
   }
   const h = heightAt(R.x);
@@ -647,16 +747,26 @@ function stepWire(dt) {
   const f = R.wire, sl = (wireY(f, R.x + 3) - wireY(f, R.x - 3)) / 6, a = Math.atan(sl);
   R.v = clamp(R.v + (sl * 420 + 40 - TUNE.drag * .5 * R.v * R.v * .5) * dt, TUNE.minSpeed, TUNE.maxSpeed);
   R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a); R.x += R.vx * dt; R.ang += wrapA(a - R.ang) * Math.min(1, 14 * dt);
-  if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); Hap.buzz(7); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
-  if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; }
+  if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); Hap.buzz(7, 60, 'grind', .6); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
+  if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; takeOff('Flag'); }
   else R.y = wireY(f, R.x);
   hits();
 }
 function hits() {
+  for (const o of gates) {                                      // the stone beam is only a problem if you jump
+    if (!o.on || o.broken || Math.abs(R.x - o.x) > 62) continue;
+    const alt = heightAt(R.x) - R.y; if (alt < 44 || alt > 108) continue;
+    if (R.boost > 0 || R.lit > 0 || peaceful()) { o.broken = true; burst(26, o.x, o.y - 85, R.vx * .6, 170, 2, 9); trick(60, '', true, .2); Snd.thud(.5, 1300, .4); Hap.buzz(50, 1, 'smash'); G.shake = calm ? 0 : 5; }
+    else { crash('Hit the stone gate'); return; }
+  }
   for (let i = 0; i < rocks.length; i++) {
     const o = rocks[i]; if (!o.on) continue;
+    if (!o.past && R.x > o.x) {                                 // just crossed over it: how much room was there?
+      o.past = true; const room = o.y - o.r * 1.1 - R.y;
+      if (!R.ground && !R.wire && R.boost <= 0 && room > -4 && room < 15) { trick(50, 'Close call', true, .12); Snd.note(8, .09, .8); }
+    }
     if (Math.abs(R.x - o.x) < o.r * .75 + 3 && R.y > o.y - o.r * .92 && !R.wire) {
-      if (R.boost > 0 || peaceful()) { o.on = false; burst(18, o.x, o.y - 10, R.vx * .8, 170, 2, 7); trick(40, 'Smash', true, .2); Snd.thud(.45, 1600, .3); Hap.buzz(50, 1); G.shake = calm ? 0 : 5; }
+      if (R.boost > 0 || R.lit > 0 || peaceful()) { o.on = false; burst(18, o.x, o.y - 10, R.vx * .8, 170, 2, 7); trick(40, '', true, .2); Snd.thud(.45, 1600, .3); Hap.buzz(50, 1, 'smash'); G.shake = calm ? 0 : 5; }
       else { crash('Caught a rock'); return; }
     }
   }
@@ -669,15 +779,15 @@ function hits() {
       o.on = false; if (G.state !== 'play') continue;
       G.coinRun = G.coinT > 0 ? G.coinRun + 1 : 0; G.coinT = 1.2; G.coins++; G.charge = Math.min(1, G.charge + .012);
       if (!G.zen) G.tricks += 5;
-      Snd.coin(G.coinRun); Hap.buzz(6); for (let k = 0; k < 4; k++) puff(o.x, o.y, R.vx * .5 + rand(-70, 70), rand(-90, 40), .5, 2.6, 1);
+      Snd.coin(G.coinRun); Hap.buzz(6, 60, 'coin', .45); for (let k = 0; k < 4; k++) puff(o.x, o.y, R.vx * .5 + rand(-70, 70), rand(-90, 40), .5, 2.6, 1);
     }
   }
   if (!R.ground && R.vy > 0) for (let i = 0; i < balloons.length; i++) {
     const o = balloons[i]; if (!o.on) continue;
     const dx = R.x - o.x, dy = R.y - balloonY(o), rr = o.r + 6;
     if (dy < -o.r * .1 && dx * dx + dy * dy < rr * rr) {
-      R.vy = -530; R.glide = false; R.wire = null; o.hit = 1; R.air = 0; G.shake = calm ? 0 : 2;
-      trick(60, G.world ? 'Lantern bounce' : 'Balloon bounce', true, .3); Snd.bounce(); Hap.buzz([25, 30, 25], 1); burst(6, R.x, R.y, R.vx * .5, 80, 1, 3);
+      R.vy = -530; R.glide = false; R.wire = null; o.hit = 1; R.links++; R.air = 0; G.shake = calm ? 0 : 2;
+      trick(60, '', true, .3); Snd.bounce(); Hap.buzz([25, 30, 25], 1, 'bounce', .9); burst(6, R.x, R.y, R.vx * .5, 80, 1, 3);
     }
   }
 }
@@ -691,45 +801,59 @@ function stepDead(dt) {                                         // tumble to a s
   if (cellAt(R.bx) !== 1 && R.by > heightAt(R.bx) && R.by < heightAt(R.bx) + 60) { R.by = heightAt(R.bx); R.bvy *= -.3; R.bvx *= .93; R.ba = Math.atan(slopeAt(R.bx)); }
 }
 
-/* Scarf: a chain of points. Each point keeps its own momentum, then gets pulled
-   back to a fixed distance from the one before it. That is enough to look like cloth. */
-const SN = 28, sX = new Float64Array(SN), sY = new Float64Array(SN), oX = new Float64Array(SN), oY = new Float64Array(SN);
-let sLen = 5;
-function neck() { const c = Math.cos(R.show), s = Math.sin(R.show), lx = 3 + R.wing * 9, ly = -38 + R.crouch * 7 + R.tuck * 8 + R.wing * 14; const k = BODY, up = R.dead ? 14 : 0, y = ly + (R.dead ? 18 : 0); neck.x = R.x + (lx * c - y * s) * k; neck.y = R.y + (lx * s + y * c - up) * k; }
-function resetScarf() { neck(); for (let i = 0; i < SN; i++) { sX[i] = oX[i] = neck.x - i * 5; sY[i] = oY[i] = neck.y - i * 5 * Math.sin(R.ang); } }
+/* Scarf: a chain of points. Each point keeps its own momentum, then gets pulled back to a fixed distance
+   from the one before it. Two things keep it silky: it moves in the same small time steps as the rider
+   (not once per picture), and each point is nudged toward the middle of its neighbors, so it can't kink. */
+const SN = 34, sX = new Float64Array(SN), sY = new Float64Array(SN), oX = new Float64Array(SN), oY = new Float64Array(SN), dX = new Float64Array(SN), dY = new Float64Array(SN);
+let sLen = 4.4;
+function neck(dt) {
+  const c = Math.cos(R.show), s = Math.sin(R.show), lx = 3 + R.wing * 9, y = -38 + R.crouch * 7 + R.tuck * 8 + R.wing * 14 + (R.dead ? 18 : 0), up = R.dead ? 14 : 0;
+  const nx = (lx * c - y * s) * BODY, ny = (lx * s + y * c - up) * BODY, e = dt ? Math.min(1, 30 * dt) : 1;
+  neck.ox += (nx - neck.ox) * e; neck.oy += (ny - neck.oy) * e; neck.x = R.x + neck.ox; neck.y = R.y + neck.oy;
+}
+neck.ox = neck.oy = 0;
+function resetScarf() { neck(0); for (let i = 0; i < SN; i++) { sX[i] = oX[i] = dX[i] = neck.x - i * 4.4; sY[i] = oY[i] = dY[i] = neck.y - i * 4.4 * Math.sin(R.ang); } }
 function stepScarf(dt) {
-  sLen += ((5.4 + Math.min(G.mult - 1, 8) * .75 + (R.boost > 0 ? 1.4 : 0)) - sLen) * Math.min(1, 3 * dt);
-  neck(); sX[0] = neck.x; sY[0] = neck.y;
+  sLen += ((4.4 + Math.min(G.mult - 1, 8) * .62 + (R.boost > 0 ? 1.1 : 0)) - sLen) * Math.min(1, 2.5 * dt);
+  neck(dt); sX[0] = neck.x; sY[0] = neck.y;
   const k = Math.pow(.8, dt * 60), t = G.time;
   for (let i = 1; i < SN; i++) {
-    const vx = (sX[i] - oX[i]) * k, vy = (sY[i] - oY[i]) * k; oX[i] = sX[i]; oY[i] = sY[i];
-    const w = i / SN;
-    sX[i] += vx - 40 * w * dt;
-    sY[i] += vy + (9 + Math.sin(t * 8 - i * .5) * 42 * w) * dt;
+    const vx = (sX[i] - oX[i]) * k, vy = (sY[i] - oY[i]) * k, w = i / SN; oX[i] = sX[i]; oY[i] = sY[i];
+    sX[i] += vx - 40 * w * dt; sY[i] += vy + (9 + Math.sin(t * 5 - i * .28) * 34 * w) * dt;
   }
-  for (let n = 0; n < 4; n++) for (let i = 1; i < SN; i++) {
-    const dx = sX[i] - sX[i - 1], dy = sY[i] - sY[i - 1], d = Math.hypot(dx, dy) || 1, f = (d - sLen) / d;
-    if (d > sLen || n) { sX[i] -= dx * f; sY[i] -= dy * f; }
+  for (let n = 0; n < 2; n++) {
+    for (let i = 1; i < SN; i++) {
+      const dx = sX[i] - sX[i - 1], dy = sY[i] - sY[i - 1], d = Math.hypot(dx, dy) || 1;
+      if (d > sLen) { const f = (d - sLen) / d; sX[i] -= dx * f; sY[i] -= dy * f; }
+    }
+    for (let i = 1; i < SN - 1; i++) { sX[i] += ((sX[i - 1] + sX[i + 1]) / 2 - sX[i]) * .22; sY[i] += ((sY[i - 1] + sY[i + 1]) / 2 - sY[i]) * .22; }
   }
-  for (let i = 1; i < SN; i++) if (!cellAt(sX[i])) { const g = heightAt(sX[i]) - 3; if (sY[i] > g && sY[i] < g + 90) sY[i] = g; }   // cloth rests on the sand
+  for (let i = 1; i < SN; i++) if (!cellAt(sX[i])) { const g = heightAt(sX[i]) - 4; if (sY[i] > g && sY[i] < g + 90) sY[i] += (g - sY[i]) * .35; }   // rests softly on the sand
 }
-// Glowing trail while boosted: a ring of recent positions.
-const TN = 34, tX = new Float64Array(TN), tY = new Float64Array(TN), tA = new Float32Array(TN); let tHead = 0;
-function stepTrail(dt) {
-  for (let i = 0; i < TN; i++) tA[i] = Math.max(0, tA[i] - dt * 1.9);
-  { tHead = (tHead + 1) % TN; tX[tHead] = R.x - 4; tY[tHead] = R.y - 3; tA[tHead] = R.boost > 0 && !R.dead ? Math.min(1, R.boost) : 0; }
+function smoothScarf() {                                        // a gently rounded copy, used only for drawing
+  for (let i = 0; i < SN; i++) { dX[i] = sX[i]; dY[i] = sY[i]; }
+  for (let n = 0; n < 3; n++) { let px = dX[0], py = dY[0]; for (let i = 1; i < SN - 1; i++) { const x = dX[i], y = dY[i]; dX[i] = (px + 2 * x + dX[i + 1]) / 4; dY[i] = (py + 2 * y + dY[i + 1]) / 4; px = x; py = y; } }
 }
-
 /* ---------- 6. Input ---------- */
 const cv = $('c'); let ctx = cv.getContext('2d', { alpha: false });
 const pads = [cv, $('pad')], onPad = e => pads.includes(e.target);
 for (const el of pads) el.addEventListener('pointerdown', e => {
-  I.sx = e.clientX; I.sy = e.clientY;
+  I.sx = I.sx0 = e.clientX; I.sy = I.sy0 = e.clientY; I.mt = performance.now();
   if (G.state === 'menu') return void (I.armed = true);
   press();
 });
-// "Down" on a turned stage is toward the left edge of the upright screen.
-addEventListener('pointermove', e => { if (I.down && !I.used && (turned ? I.sx - e.clientX : e.clientY - I.sy) > 34 && !R.ground && G.state === 'play') toggleGlide(); });
+// Flick down = glide. The start point slowly follows your finger, so only a quick flick counts
+// and a thumb that drifts while holding a flip does nothing. On a turned stage, "down" is toward the screen's left edge.
+addEventListener('pointermove', e => {
+  if (!I.down || I.used) return;
+  const now = performance.now(), k = 1 - Math.exp(-(now - I.mt) / 250); I.mt = now;
+  const down = turned ? I.sx - e.clientX : e.clientY - I.sy;
+  I.sx += (e.clientX - I.sx) * k; I.sy += (e.clientY - I.sy) * k;
+  if (R.ground || G.state !== 'play') return;
+  const side = Math.abs(turned ? e.clientY - (I.sy0 += (e.clientY - I.sy0) * k) : e.clientX - (I.sx0 += (e.clientX - I.sx0) * k));
+  if (side > Math.abs(down)) return;                            // mostly sideways: ignore
+  if (down > 38) toggleGlide();
+});
 addEventListener('pointerup', e => { Snd.unlock(); if (G.state === 'menu' && I.armed && onPad(e)) startRun(); I.armed = false; release(); });
 addEventListener('pointercancel', release);
 for (const t of ['touchend', 'click']) addEventListener(t, () => Snd.unlock(), { passive: true });
@@ -801,7 +925,7 @@ function paintSky() {                                           // rebuild color
   grad.mist = g(h - 120 * u, h + 170 * u, 0, rgba('low', 0), .55, rgba('low', .8), 1, rgba('low', 0));
   grad.fog = g(V.h * .62, V.h * 1.2, 0, rgba('low', 0), 1, rgba('low', .5));
   grad.storm = g(0, V.h, 0, rgba('sandA', .25), .6, rgba('sandA', .62), 1, rgba('sandA', .35));
-  C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba(G.world ? 'far' : 'mid', G.world ? .92 : .78);
+  C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.soggy = rgba('sandB', .92); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba(G.world ? 'far' : 'mid', G.world ? .92 : .78);
 }
 function stepSky(dt) {
   const ph = G.sky / TUNE.phaseMeters % SETS.length, p = Math.floor(ph), q = (p + 1) % SETS.length, m = smooth((ph - p - .25) / .75);
@@ -942,7 +1066,7 @@ function drawShips(h, u) {
 const beast = { t: -1, wait: 9, x: 0, s: 1, hum: 0 };
 function stepBeast(dt) {
   if (!G.world) return;
-  if (beast.t < 0) { if ((beast.wait -= dt) < 0) { beast.t = 0; beast.x = rand(.3, .5) * V.w; beast.s = rand(1.1, 1.6); beast.at = cam.x; Snd.rumble(5.5); Hap.buzz([20, 90, 30, 80, 45, 70, 60, 60, 90], 1); } return; }
+  if (beast.t < 0) { if ((beast.wait -= dt) < 0) { beast.t = 0; beast.x = rand(.3, .5) * V.w; beast.s = rand(1.1, 1.6); beast.at = cam.x; Snd.rumble(5.5); Hap.buzz([20, 90, 30, 80, 45, 70, 60, 60, 90], 1, 'serpent'); } return; }
   beast.t += dt / 2.5; if (beast.t > 3.4) { beast.t = -1; beast.wait = rand(14, 26); }
 }
 function drawBeast() {
@@ -1039,13 +1163,14 @@ function drawCamps(par, base, amp, wave, sd, color) {
     else if (k < .82) for (let i = 0; i < 4; i++) { const X = x + i * 19 * s, y = at(i * 19 * s) + 8, t = (i === 2 ? 23 : 44 - i * 2) * s; ctx.fillRect(X, y - t, 7 * s, t); ctx.fillRect(X - 2 * s, y - t, 11 * s, 4 * s); if (!i) ctx.fillRect(X - 3 * s, y - t - 5 * s, 32 * s, 5 * s); }
   }
 }
-function drawRidge(par, base, amp, wave, sd, fill, step) {      // one smooth band of dunes
+function drawRidge(par, base, amp, wave, sd, fill, step, low) { // low: stop painting here, the next layer hides the rest
+  low = low || V.h;      // one smooth band of dunes
   const off = cam.x * par, i0 = Math.floor(off / step);
-  ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(-step, V.h);
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.moveTo(-step, low);
   for (let i = i0 - 1, x; (x = i * step - off) < V.w + step * 2; i++) {
     ctx.lineTo(x, base - amp * ridgeAt(i * step / wave, sd));
   }
-  ctx.lineTo(V.w + step, V.h); ctx.fill();
+  ctx.lineTo(V.w + step, low); ctx.fill();
 }
 function cactus(x, y, s, bend) {
   ctx.lineWidth = 9 * s; ctx.beginPath(); ctx.moveTo(x, y + 6 * s); ctx.quadraticCurveTo(x, y - 30 * s, x + bend, y - 62 * s); ctx.stroke();
@@ -1062,10 +1187,10 @@ function drawBackground() {
   ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.drawImage(skyCv, 0, 0, cv.width, cv.height); ctx.setTransform(V.k, 0, 0, V.k, 0, 0);
   drawSkyLive();
   const h = V.hor, u = V.bg;
-  ctx.globalAlpha = .5; drawRidge(.02, h - 34 * u, 70 * u, 190 * u, 46, grad.far, 16); ctx.globalAlpha = 1; drawFar();
-  drawRidge(.075, h + 6 * u, 40 * u, 250 * u, 51, grad.mesa, 16);
+  ctx.globalAlpha = .5; drawRidge(.02, h - 34 * u, 70 * u, 190 * u, 46, grad.far, 16, h + 46 * u); ctx.globalAlpha = 1; drawFar();
+  drawRidge(.075, h + 6 * u, 40 * u, 250 * u, 51, grad.mesa, 16, h + 82 * u);
   if (S.mist > .02) { ctx.globalAlpha = S.mist * .8; ctx.fillStyle = grad.mist; ctx.fillRect(0, h - 120 * u, V.w, 290 * u); ctx.globalAlpha = 1; }
-  drawRidge(.17, h + 36 * u, 52 * u, 330 * u, 61, grad.dune, 14);
+  drawRidge(.17, h + 36 * u, 52 * u, 330 * u, 61, grad.dune, 14, h + 140 * u);
   if (!G.world) drawCamps(.17, h + 36 * u, 52 * u, 330 * u, 61, C.dune);
   drawBeast();
   ctx.fillStyle = C.low;                                        // long banks of haze sliding between the hills
@@ -1150,6 +1275,64 @@ function drawTerrain(x0, x1, bot) {
     ctx.stroke();
   }
 }
+function drawSoft(x0, x1) {                                     // drawn over your feet, so you look sunk into it
+  const i0 = Math.floor(x0 / STEP) - 1, i1 = Math.min(Math.ceil(x1 / STEP) + 1, genI - 2); let from = -1;
+  for (let i = i0; i <= i1 + 1; i++) {
+    const soft = i <= i1 && cell[i & MASK] === 4; if (soft && from < 0) from = i; if (soft || from < 0) continue;
+    const n = i - from, top = k => { const e = Math.min(k, n - k) / 4; return hgt[(from + k) & MASK] - cam.y - Math.min(1, e) * (5 + 2.2 * Math.sin(k * 1.1 + G.time * 1.6)); };
+    ctx.fillStyle = C.soggy; ctx.beginPath(); ctx.moveTo(from * STEP - cam.x, top(0) + 3); for (let k = 1; k <= n; k++) ctx.lineTo((from + k) * STEP - cam.x, top(k));
+    for (let k = n; k >= 0; k--) ctx.lineTo((from + k) * STEP - cam.x, hgt[(from + k) & MASK] - cam.y + 5 + 24 * Math.sin(k / n * PI)); ctx.fill();
+    ctx.strokeStyle = C.rim; ctx.lineWidth = 2; ctx.lineCap = 'round'; ctx.globalAlpha = .55; ctx.beginPath();   // slow broken ripples
+    for (let k = 1; k < n - 1; k += 3) { const x = (from + k) * STEP - cam.x; ctx.moveTo(x, top(k) + 1); ctx.lineTo(x + 15, top(k + 1) + 1); } ctx.stroke(); ctx.globalAlpha = 1; from = -1;
+  }
+}
+function drawGate(o) {                                          // two standing stones with a slab across, and small lanterns under it
+  ctx.save(); ctx.translate(o.x - cam.x, o.y - cam.y); ctx.rotate(o.a); ctx.fillStyle = C.rock;
+  const post = (x, h) => { ctx.beginPath(); ctx.moveTo(x - 13, 14); ctx.lineTo(x - 9, -h * .5); ctx.lineTo(x - 11, -h); ctx.lineTo(x + 10, -h); ctx.lineTo(x + 9, -h * .4); ctx.lineTo(x + 14, 14); ctx.fill(); };
+  post(-52, o.broken ? 52 : 78); post(52, o.broken ? 40 : 78);
+  if (!o.broken) {
+    ctx.beginPath(); ctx.moveTo(-80, -77); ctx.lineTo(-84, -98); ctx.lineTo(-30, -106); ctx.lineTo(44, -103); ctx.lineTo(82, -97); ctx.lineTo(78, -76); ctx.fill();
+    ctx.strokeStyle = C.rim; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(-84, -98); ctx.lineTo(-30, -106); ctx.lineTo(44, -103); ctx.lineTo(82, -97); ctx.stroke();
+    for (let k = -1; k <= 1; k++) { const x = k * 24 + Math.sin(G.time * 1.6 + k + o.x) * 2; ctx.lineWidth = 1.2; ctx.strokeStyle = C.rock; ctx.beginPath(); ctx.moveTo(k * 24, -76); ctx.lineTo(x, -66); ctx.stroke(); stamp(glowEmber, x, -63, 12, .9); ctx.fillStyle = '#ffe6ad'; dot(x, -63, 2.6); }
+  }
+  ctx.restore();
+}
+function drawWinds(x0, x1) {
+  for (const o of winds) {
+    if (!o.on || o.x + o.w < x0 - 40 || o.x > x1 + 40) continue;
+    ctx.strokeStyle = C.rim; ctx.lineCap = 'round';
+    for (let k = 0; k < 9; k++) {                               // tall strands of air, each climbing and fading
+      const f = (G.time * (.22 + hash(k, 301) * .16) + hash(k, 302)) % 1, bx = o.x + (k + .5) / 9 * o.w, gy = heightAt(bx) - cam.y; ctx.lineWidth = 1.6 + hash(k, 303) * 2; ctx.globalAlpha = Math.sin(f * PI) * .42; ctx.beginPath();
+      for (let q = 0; q <= 9; q++) { const h = f * 330 + q * 15, x = bx - cam.x + Math.sin(h * .017 + k * 1.9 + G.time) * (10 + h * .05); if (q) ctx.lineTo(x, gy - h); else ctx.moveTo(x, gy - h); } ctx.stroke();
+    }
+    ctx.fillStyle = C.rim;                                      // sand grains spiralling up
+    for (let k = 0; k < 34; k++) { const f = (G.time * (.16 + hash(k, 311) * .2) + hash(k, 312)) % 1, bx = o.x + o.w / 2 + Math.sin(f * 9 + k * 2.4 + G.time * .8) * o.w * (.3 + .2 * f), gy = heightAt(bx) - cam.y; ctx.globalAlpha = Math.sin(f * PI) * .75; dot(bx - cam.x, gy - f * 380, 1.4 + hash(k, 313) * 1.6); }
+    ctx.globalAlpha = 1;
+  }
+}
+// One running animal: a slim, long-horned desert antelope. p is where it is in its stride.
+function antelope(x, y, a, s, p, run) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.scale(s, s); const b = run * Math.abs(Math.sin(p)) * -4, k = run * 9; ctx.translate(0, b);
+  ctx.lineWidth = 2.3; ctx.beginPath(); for (const [lx, o] of [[-10, 0], [-7, .9], [8, PI], [11, PI + .8]]) { const q = Math.sin(p + o) * k; ctx.moveTo(lx, -15); ctx.lineTo(lx + q * .5 + 1, -8); ctx.lineTo(lx + q, -b * (Math.cos(p + o) > 0 ? .4 : 1)); } ctx.stroke();
+  ctx.beginPath(); ctx.ellipse(0, -18, 15, 6, -.05, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.moveTo(9, -20); ctx.lineTo(18, -34); ctx.lineTo(27, -31); ctx.lineTo(21, -28); ctx.lineTo(15, -14); ctx.fill();   // body, neck, head
+  ctx.lineWidth = 1.4; ctx.beginPath(); ctx.moveTo(19, -34); ctx.quadraticCurveTo(13, -45, 5, -51); ctx.moveTo(-14, -20); ctx.lineTo(-20, -15); ctx.stroke(); ctx.restore();
+}
+function drawQuiet(x0, x1) {
+  for (const o of quiets) {
+    if (!o.on || o.x1 < x0 || o.x0 > x1) continue;
+    for (let k = 0; k < 30; k++) {                              // little lights drifting up off the sand
+      const f = (G.time * (.05 + hash(k, 321) * .05) + hash(k, 322)) % 1, bx = o.x0 + 260 + hash(k, 323) * (o.x1 - o.x0 - 420) + Math.sin(G.time * .6 + k) * 16; if (bx < x0 || bx > x1) continue;
+      stamp(glowEmber, bx - cam.x, heightAt(bx) - cam.y - 20 - f * 260, 9 + hash(k, 324) * 10, Math.sin(f * PI) * .75);
+    }
+    ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = ctx.lineJoin = 'round';
+    for (let k = 0; k < o.n; k++) { const bx = o.herd - k * 52 - hash(k, 331) * 22; if (bx < x0 - 40 || bx > x1 + 40 || cellAt(bx)) continue; const run = clamp(o.pace / 300, 0, 1); antelope(bx - cam.x, heightAt(bx) - cam.y + 2, Math.atan(slopeAt(bx)) * .8, .82 + hash(k, 332) * .3 - (k === o.n - 1 ? .28 : 0), run ? G.time * 11 + k * 1.7 : k, run); }
+    if (o.fly < 6) for (let k = 0; k < 11; k++) {               // birds: sitting still, then up and away together
+      const t = Math.max(0, o.fly - k * .05), up = o.fly < 0 ? 0 : t, bx = o.birds + (k - 5) * 17 + up * (150 + hash(k, 341) * 150), y = heightAt(o.birds + (k - 5) * 17) - cam.y - 5 - up * (70 + hash(k, 342) * 60) - up * up * 16, f = up ? Math.sin(G.time * 15 + k * 1.3) * 6 : 0, x = bx - cam.x;
+      if (!up) { ctx.beginPath(); ctx.ellipse(x, y, 5, 3, -.2, 0, TAU); ctx.fill(); dot(x + 4.5, y - 3.5, 1.9); }
+      else { ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(x - 9, y - f); ctx.quadraticCurveTo(x - 3, y - f * .2 - 2, x, y); ctx.quadraticCurveTo(x + 3, y - f * .2 - 2, x + 9, y - f); ctx.stroke(); }
+    }
+  }
+}
 function drawCanyons(x0, x1, bot) {
   for (const c of canyons) {
     if (!c.on || c.g1 < x0 - 60 || c.g0 > x1 + 60) continue;
@@ -1219,7 +1402,7 @@ function drawRock(o) {
   for (let i = 0; i < 6; i++) { const a = PI + i / 5 * PI, q = r * (.88 + hash(i, o.s) * .3); ctx.lineTo(x + Math.cos(a) * q * 1.2, y + Math.sin(a) * q * 1.1); }
   ctx.lineTo(x + r * 1.35, y + 9); ctx.fill();
   ctx.strokeStyle = C.rim; ctx.lineWidth = 2.4; ctx.lineCap = 'round'; ctx.beginPath();
-  for (let i = 2; i < 5; i++) { const a = PI + i / 5 * PI, q = r * (.88 + hash(i, o.s) * .3) - 1; const X = x + Math.cos(a) * q * 1.2, Y = y + Math.sin(a) * q * 1.1; if (i === 2) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
+  for (let i = 2; i < 5; i++) { const a = PI + i / 5 * PI, q = r * (.88 + hash(i, o.s) * .3) - 1, X = x + Math.cos(a) * q * 1.2, Y = y + Math.sin(a) * q * 1.1; if (i === 2) ctx.moveTo(X, Y); else ctx.lineTo(X, Y); }
   ctx.stroke();
 }
 function drawParticles() {
@@ -1235,34 +1418,30 @@ function drawParticles() {
   }
   ctx.globalAlpha = 1;
 }
-function drawTrail() {
-  let n0 = 0; while (n0 < TN && tA[(tHead - n0 + TN) % TN] <= 0) n0++;
-  let n1 = n0; while (n1 < TN - 1 && tA[(tHead - n1 + TN) % TN] > 0) n1++;
-  const len = n1 - n0;
-  if (len > 2) for (let pass = 0; pass < 2; pass++) {           // one smooth ribbon that narrows to a point
-    ctx.fillStyle = pass ? '#fff0c4' : '#ffb45e'; ctx.globalAlpha = (pass ? .75 : .38) * Math.min(1, tA[(tHead - n0 + TN) % TN] * 1.6); ctx.beginPath();
-    for (let sd = 0; sd < 2; sd++) for (let q = 0; q < len; q++) {
-      const n = n0 + (sd ? len - 1 - q : q), i = (tHead - n + TN) % TN, a = (tHead - Math.max(n0, n - 1) + TN) % TN, b = (tHead - Math.min(n1 - 1, n + 1) + TN) % TN;
-      const dx = tX[b] - tX[a], dy = tY[b] - tY[a], d = Math.hypot(dx, dy) || 1, w = (pass ? 1.3 : 4.4) * (1 - (n - n0) / len) * (sd ? 1 : -1), x = tX[i] - dy / d * w - cam.x, y = tY[i] + dx / d * w - cam.y;
-      if (!sd && !q) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.fill();
+/* The scarf is also your boost meter. Boosted, it burns bright from your neck to the tip, and the bright part
+   shrinks back toward you like a fuse. Any glow left = you can smash rocks. Plain red = jump them. */
+const eX = new Float32Array(SN * 2 + 2), eY = new Float32Array(SN * 2 + 2);   // the outline: down one side, back up the other
+function ribbon(end, width, color) {                            // draws the scarf from the neck to point number "end"
+  const n = Math.min(Math.floor(end), SN - 2), f = end - n, last = n + 1; let c = 0;
+  for (let s = 0; s < 2; s++) for (let q = 0; q <= last; q++) {
+    const i = s ? last - q : q, a = Math.max(0, i - 1), b = Math.min(SN - 1, i + 1), dx = dX[b] - dX[a], dy = dY[b] - dY[a], d = Math.hypot(dx, dy) || 1, w = width(i) * (s ? 1 : -1);
+    const X = i === last ? lerp(dX[n], dX[i], f) : dX[i], Y = i === last ? lerp(dY[n], dY[i], f) : dY[i];
+    eX[c] = X - dy / d * w - cam.x; eY[c++] = Y + dx / d * w - cam.y;
   }
-  ctx.globalAlpha = 1;
-  if (R.boost > 0 && !R.dead) stamp(glowEmber, R.x - cam.x, R.y - 13 - cam.y, 44, Math.min(.55, R.boost));
+  ctx.fillStyle = color; ctx.beginPath(); ctx.moveTo(eX[0], eY[0]);
+  for (let i = 1; i < c - 1; i++) ctx.quadraticCurveTo(eX[i], eY[i], (eX[i] + eX[i + 1]) / 2, (eY[i] + eY[i + 1]) / 2);   // curves through the points, no corners
+  ctx.lineTo(eX[c - 1], eY[c - 1]); ctx.fill();
 }
 function drawScarf() {
-  // walk down one side of the ribbon and back up the other
-  const W = i => 1.75 * (1 - i / SN * .6);
-  for (let pass = 0; pass < 2; pass++) {
-    ctx.fillStyle = pass ? '#ffb35c' : (R.boost > 0 ? '#ff7d4d' : '#ee5a43'); ctx.beginPath();
-    for (let s = 0; s < 2; s++) for (let q = 0; q < SN; q++) {
-      const i = s ? SN - 1 - q : q, a = Math.max(0, i - 1), b = Math.min(SN - 1, i + 1), dx = sX[b] - sX[a], dy = sY[b] - sY[a], d = Math.hypot(dx, dy) || 1;
-      const w = pass ? (s ? 1 : -.1) * W(i) * .95 : (s ? 1 : -1) * W(i), x = sX[i] - dy / d * w - cam.x, y = sY[i] + dx / d * w - cam.y;
-      if (!s && !q) ctx.moveTo(x, y); else ctx.lineTo(x, y);
-    }
-    ctx.fill();
-  }
+  const thin = i => 1.9 * (1 - i / SN * .55);
+  ribbon(SN - 1, thin, '#c9382b');
+  if (R.lit < .01 || R.dead) return;
+  const end = Math.max(1.5, R.lit * (SN - 1)), n = Math.min(Math.floor(end), SN - 2), f = end - n, tx = lerp(dX[n], dX[n + 1], f) - cam.x, ty = lerp(dY[n], dY[n + 1], f) - cam.y;
+  stamp(glowEmber, R.x + Math.sin(R.show) * 13 - cam.x, R.y - Math.cos(R.show) * 13 - cam.y, 44, .5);   // stays on your body, even upside down
+  ribbon(end, i => 2.8 - i / SN * .8, '#7a1f0c');               // dark edge, so it shows on pale skies
+  ribbon(end, i => 2 - i / SN * .6, '#ff8a1c');
+  ribbon(end, i => 1 - i / SN * .3, '#fffbe6');                // white-hot middle, so it shows on orange ones
+  stamp(glowEmber, tx, ty, 11 + 2 * Math.sin(G.time * 23), 1); ctx.fillStyle = '#fffbe6'; dot(tx, ty, 2.1);   // the burning end
 }
 function drawBoard() {
   ctx.lineWidth = 4.2; ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.beginPath(); ctx.moveTo(-26, -5.5); ctx.quadraticCurveTo(-22, -2.2, -16, -2.2); ctx.lineTo(18, -2.2); ctx.quadraticCurveTo(25, -2.4, 30, -8); ctx.stroke();
@@ -1348,17 +1527,21 @@ function draw() {
   for (const f of flags) if (f.on && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
   ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = 'round';
   if (G.world) drawDeepProps(x0, x1); else for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
+  drawWinds(x0, x1); drawQuiet(x0, x1); for (const o of gates) if (o.on && o.x > x0 - 140 && o.x < x1 + 140) drawGate(o);
   for (const o of balloons) if (o.on && o.x > x0 - 220 && o.x < x1 + 220) drawBalloon(o);
   for (const o of rocks) if (o.on && o.x > x0 - 40 && o.x < x1 + 40) drawRock(o);
   drawWater(x0, x1); drawTerrain(x0, x1, bot);
   for (const c of canyons) if (c.on && c.bridge && c.g1 > x0 && c.g0 < x1) drawBridge(c);
   for (const o of coins) if (o.on && o.x > x0 && o.x < x1) { const x = o.x - cam.x, y = o.y - cam.y + Math.sin(G.time * 3 + o.x * .03) * 2.5; stamp(glowEmber, x, y, 17, .7); ctx.fillStyle = '#fff0c2'; ctx.beginPath(); ctx.moveTo(x, y - 6.5); ctx.lineTo(x + 4.6, y); ctx.lineTo(x, y + 6.5); ctx.lineTo(x - 4.6, y); ctx.fill(); }
-  drawTrail(); drawParticles(); drawScarf(); drawRider();
+  drawParticles(); drawScarf(); drawRider(); drawSoft(x0, x1);
   ctx.setTransform(k, 0, 0, k, 0, 0); (G.world ? drawFrontDeep : drawFront)(); drawStorm();
   // trick names go on last so nothing covers them
   const f = V.h > V.w ? 29 : 23; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(32,16,38,.6)'; ctx.fillStyle = '#fff';
   ctx.font = '600 ' + f + 'px "Avenir Next",Avenir,"Century Gothic",Futura,sans-serif';
-  for (const l of labels) if (l.on) { const x = (R.x - cam.x) * z + 60, y = (R.y - 44 - cam.y) * z - 10 - (1.3 - l.t) * 40; ctx.globalAlpha = clamp(l.t * 2, 0, 1); ctx.strokeText(l.txt, x, y); ctx.fillText(l.txt, x, y); }
+  if (Msg.txt) {                                                // kept clear of the score on the left and the screen edges
+    const w = ctx.measureText(Msg.txt).width / 2, x = clamp((R.x - cam.x) * z + 60, 255 * V.w / V.W + w, V.w - w - 16), y = Math.max(54, (R.y - 44 - cam.y) * z - 10 - (1.25 - Msg.t) * 30);
+    ctx.globalAlpha = clamp(Math.min(Msg.t * 7, Msg.age * 9), 0, 1); ctx.strokeText(Msg.txt, x, y); ctx.fillText(Msg.txt, x, y);
+  }
   ctx.globalAlpha = 1;
 }
 
@@ -1368,11 +1551,23 @@ function ease(key, target, time, dt) {
   const w = 2 / time, x = w * dt, e = 1 / (1 + x + .48 * x * x + .235 * x * x * x), c = cam[key] - target, vk = 'v' + key, t = (cam[vk] + w * c) * dt;
   cam[vk] = (cam[vk] - w * t) * e; cam[key] = target + (c + t) * e;
 }
+// Quiet stretches: the score fades back, the view widens, and the animals wake up as you come close.
+function stepQuiet(dt) {
+  let on = 0;
+  for (const o of quiets) {
+    if (!o.on) continue;
+    if (R.x > o.x0 && R.x < o.x1 - 250) on = 1;
+    if (R.x > o.herd - 460 && cellAt(o.herd) === 0 && o.herd < o.x1) { o.pace += ((R.x > o.herd + 260 ? 0 : 415) - o.pace) * Math.min(1, 1.6 * dt); o.herd += o.pace * dt; }
+    if (o.fly < 0 && R.x > o.birds - 330) { o.fly = 0; Snd.note(9, .04, 1.2); Snd.note(11, .035, 1.4, .12); } if (o.fly >= 0) o.fly += dt;
+  }
+  if (on && G.quiet < .02 && G.state === 'play') { S.stormOn = 0; if (G.world && beast.t < 0) beast.wait = Math.min(beast.wait, 1.6); Snd.padT = 0; }   // in the deep desert, the serpent passes by
+  G.quiet += (on - G.quiet) * Math.min(1, 1.1 * dt); cls('hud', 'hush', G.quiet > .3);
+}
 function stepCamera(dt, jumpTo) {
   // Look at the average of the ground here and further ahead, so small bumps don't shake the view.
   const h = heightAt(R.x), gy = (h + heightAt(R.x + 150) + heightAt(R.x + 300)) / 3, alt = Math.max(0, h - R.y), sp = R.dead ? 300 : Math.max(R.vx, 0);
   const fy = cellAt(R.x) === 1 && R.y > h ? h + 40 : Math.min((gy + R.y) / 2 + sp * .02, R.y + V.ay * V.h / cam.z - 130);   // never lose the rider off the top
-  const tz = 1.03 - .11 * smooth((sp - 420) / 450) - .16 * smooth(alt / 480), lead = clamp((sp - 430) * .1, -25, 38);
+  const tz = 1.03 - .11 * smooth((sp - 420) / 450) - .16 * smooth(alt / 480) - .1 * (G.quiet || 0), lead = clamp((sp - 430) * .1, -25, 38);
   if (jumpTo) { cam.z = 1; cam.fy = fy; cam.lead = 0; cam.vz = cam.vfy = cam.vlead = 0; }
   else if (dt > 0) { ease('z', tz, 1.1, dt); ease('fy', fy, .34, dt); ease('lead', lead, .9, dt); }
   cam.x = R.x + cam.lead - V.ax * V.w / cam.z; cam.y = cam.fy - V.ay * V.h / cam.z;
@@ -1381,7 +1576,7 @@ function update(dt) {
   G.time += dt;
   // Cut the frame into small equal steps so fast riders never skip through a rock or the ground.
   const n = Math.max(1, Math.ceil(dt * 120)), h = dt / n, wasX = R.x;
-  for (let i = 0; i < n; i++) stepRider(h);
+  for (let i = 0; i < n; i++) { stepRider(h); stepScarf(h); }
   if (G.state === 'play') G.sky += (R.x - wasX) / TUNE.unitsPerMeter;
   if (R.x - pBase > 20000) { const d = 12000; pBase += d; for (let i = 0; i < PN; i++) { pX[i] -= d; pY[i] -= d * DROP; } }
   growTerrain(R.x + 4400);
@@ -1395,9 +1590,12 @@ function update(dt) {
   R.tuck += ((spinning ? 1 : 0) - R.tuck) * e; R.wing += ((R.glide ? 1 : 0) - R.wing) * e;
   for (let i = 0; i < PN; i++) if (pT[i] > 0) { pT[i] -= dt; pVY[i] += (pK[i] === 3 ? -4 : pK[i] === 2 ? 900 : pK[i] === 1 ? 160 : 420) * dt; pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; }
   for (const o of balloons) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2.4);
-  for (const l of labels) if (l.on && (l.t -= dt) <= 0) l.on = false;
+  stepMsg(dt); stepQuiet(dt);
   if (Math.random() < dt * (14 + S.storm * 50)) { const x = cam.x + Math.random() * V.w / cam.z; if (!cellAt(x)) puff(x, heightAt(x) - 2, rand(70, 170), rand(-26, -6) + slopeAt(x) * 90, rand(.8, 1.7), rand(1.6, 3.4), 3); }  // loose sand on the wind
-  stepScarf(dt); stepTrail(dt); stepCamera(dt); stepSky(dt); if (G.state !== 'over') stepBeast(dt);
+  const left = R.boost > 0 ? Math.max(.1, R.boost / R.boostFull) : 0;       // how much of the scarf should be lit
+  R.lit = left > R.lit ? Math.min(left, R.lit + dt * 7) : left;              // lights up fast, then burns down exactly with the timer
+  if (left > 0 && !R.dead && Math.random() < dt * 26) { const i = Math.min(SN - 1, Math.round(R.lit * (SN - 1))); puff(dX[i], dY[i], R.vx * .35 + rand(-30, 30), rand(-60, 10), .45, 2.4, 1); }
+  smoothScarf(); stepCamera(dt); stepSky(dt); if (G.state !== 'over') stepBeast(dt);
   Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead, Math.max(S.storm, S.rain * .45), G.state !== 'over');
   if (R.dead && G.state === 'play' && R.deadT > 1.25) gameOver();
   if (G.state === 'play') hud(dt);
@@ -1408,12 +1606,17 @@ const el = {}; for (const id of ['hud', 'menu', 'pause', 'over', 'distN', 'score
 const shown = {}; let hudT = 0, hintT = 0; const seen = {};
 function put(id, v) { if (shown[id] !== v) { shown[id] = v; el[id].textContent = v; } }
 function cls(id, c, on) { const k = id + c; if (shown[k] !== on) { shown[k] = on; el[id].classList.toggle(c, on); } }
-function hint(t, key) { if (seen[key]) return; seen[key] = true; put('hint', t); cls('hint', 'on', true); hintT = 3.4; }
+function hint(t, key) { if (seen[key] || hintT > 0 || Msg.txt) return;   // never two at once; it asks again a moment later
+  seen[key] = true; put('hint', t); cls('hint', 'on', true); hintT = 3.4; }
 function hud(dt) {
   if (hintT > 0 && (hintT -= dt) <= 0) cls('hint', 'on', false);
   if ((hudT -= dt) > 0) return; hudT = .1;
   const m = meters();
-  if (m > 12) hint('Tap to jump', 'jump'); if (m > 110) hint('Hold in the air to backflip', 'flip'); if (G.zen && m > 210) hint('Swipe down in the air to glide', 'glide');
+  if (m > 12) hint('Tap to jump', 'jump'); if (m > 110) hint('Hold in the air to backflip', 'flip'); if (G.zen ? m > 210 : G.glideReady) hint('Swipe down in the air to glide', 'glide');
+  for (const o of gates) if (o.on && o.x - R.x > 0 && o.x - R.x < 950) hint('Stone gate: stay low, don\'t jump', 'gate');
+  if (cellAt(R.x + 620) === 4) hint('Soft sand slows you down. Jump it', 'soft');
+  for (const o of winds) if (o.on && o.x - R.x > 0 && o.x - R.x < 800) hint('Rising wind will carry you', 'wind');
+  if (seen.steps !== true) for (const c of canyons) if (c.on && !c.bridge && c.g1 - c.g0 > 1000 && c.g0 - R.x > 0 && c.g0 - R.x < 900) hint('Giant steps: just ride off the edge', 'steps');
   if (G.zen) return;
   put('distN', String(m)); put('score', (G.tricks + G.chain * G.mult).toLocaleString('en-US') + ' points');
   cls('combo', 'on', G.chain > 0); if (G.chain > 0) put('combo', G.chain.toLocaleString('en-US') + ' × ' + G.mult);
@@ -1422,11 +1625,11 @@ function hud(dt) {
 }
 function show(name) { for (const id of ['hud', 'menu', 'pause', 'over']) cls(id, 'on', id === name || (id === 'hud' && name === 'pause')); }
 function newWorld() {                                           // fresh dunes, rider at the top
-  clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
-  cell.fill(0); carve.fill(0); tA.fill(0); S.stormOn = S.storm = 0; S.stormT = G.world ? rand(16, 28) : rand(35, 60);
+  clearMsg(); clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; lastQuiet = 0; lastType = 0; G.quiet = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
+  cell.fill(0); carve.fill(0); S.stormOn = S.storm = 0; S.stormT = G.world ? rand(16, 28) : rand(35, 60);
   seg.type = PLAIN; seg.xa = 0; seg.xb = 0; genI = 0; pBase = 0;
   hgt.fill(dune(0)); slp.fill(0); nextSegment(0); segCount = 1; growTerrain(6000);
-  Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, glide: false, dead: false, boost: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
+  Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, glide: false, dead: false, place: '', gap: false, links: 0, boost: 0, lit: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
   R.y = heightAt(R.x); R.ang = R.show = Math.atan(slopeAt(R.x)); G.shake = 0; S.slow = 1; G.mult = 1; resetScarf(); stepCamera(0, true);
 }
 function beginStats() {
@@ -1440,11 +1643,11 @@ function through(fn) { if (fading) return; fading = true; cls('fade', 'on', true
 function again() { if (performance.now() - G.overAt < 450) return; through(() => { G.state = 'play'; newWorld(); beginStats(); wake(); }); }
 function home() { through(() => { G.state = 'menu'; newWorld(); show('menu'); menuText(); wake(); }); }
 function gameOver() {
-  G.state = 'over'; G.overAt = performance.now(); bank(); const m = meters(), record = m > G.best; if (record) { G.best = m; save(); }
+  clearMsg(); G.state = 'over'; G.overAt = performance.now(); bank(); const m = meters(), record = m > G.best; if (record) { G.best = m; save(); }
   put('why', R.why); G.count = 0; G.final = m; put('oDist', '0'); put('oNew', record ? 'New longest ride' : 'Longest ride ' + G.best.toLocaleString('en-US') + ' m');
   put('oTrick', G.tricks.toLocaleString('en-US')); put('oCombo', '×' + G.bestMult); put('oCoin', String(G.coins)); put('oTotal', (m + G.tricks).toLocaleString('en-US')); show('over');
 }
-function pause() { if (G.state !== 'play') return; G.state = 'pause'; release(); show('pause'); Snd.follow(0, 0, false, 0, false); if (Snd.ctx) Snd.ctx.suspend(); }
+function pause() { if (G.state !== 'play') return; G.state = 'pause'; $('fps').textContent = 'Running at ' + Math.round(1000 / pace) + ' frames per second'; release(); show('pause'); Snd.follow(0, 0, false, 0, false); if (Snd.ctx) Snd.ctx.suspend(); }
 function resume() { if (G.state !== 'pause') return; G.state = 'play'; show('hud'); Snd.unlock(); wake(); }
 function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, world: G.world, snd: Snd.on, buzz: Hap.on })); } catch (e) {} }
 function menuText() { put('bestM', G.best ? 'Longest ride ' + G.best.toLocaleString('en-US') + ' m' : ''); el.zenB.setAttribute('aria-checked', G.zen); put('worldB', 'World: ' + WORLDS[G.world].name); put('soundB', Snd.on ? 'Sound on' : 'Sound off'); put('buzzB', Hap.on ? 'Vibration on' : 'Vibration off'); el.buzzB.style.display = Hap.can() ? '' : 'none'; }
