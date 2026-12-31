@@ -114,7 +114,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 </div>
 
 <div id="menu" class="layer on">
-  <div id="ver">Version 13</div>
+  <div id="ver">Version 15</div>
   <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
   <div class="low">
     <div id="bestM"></div><div class="turn">Turn off rotation lock and hold your phone sideways</div>
@@ -160,7 +160,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 /* ---------- 1. Settings and helpers ---------- */
 const BODY = 0.53;       // rider drawing size
 const DROP = 0.33;       // average steepness of the desert
-const VERSION = 'Version 13';   // shown on the start screen; raise it with every update
+const VERSION = 'Version 15';   // shown on the start screen; raise it with every update
 const TUNE = {
   gravity: 670,         // pull while in the air
   slopePull: 620,       // how hard a slope speeds you up or slows you down
@@ -206,10 +206,11 @@ const hgt = new Float64Array(RING);   // height at each point
 const slp = new Float32Array(RING);   // slope at each point
 const cell = new Uint8Array(RING);    // piece between point i and i+1: 0 sand, 1 open canyon, 2 bridge, 3 water, 4 soft sand
 const carve = new Uint8Array(RING);   // did the board touch here? (draws the groove)
-let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0;
+let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0, lastRare = 0, rareBag = [], met = 0;
 const seg = { type: 0, xa: 0, xb: 0, ya: 0, yb: 0, g0: 0, g1: 0, kick: 0, kLen: 0, far: 0, n: 0, dip: 0 };
 const PLAIN = 0, ROCKS = 1, RAMP = 2, FLAGS = 3, CANYON = 4, BRIDGE = 5, WATER = 6,
-  SOFT = 7, GATE = 8, STONES = 9, WIND = 10, QUIET = 11;       // these only appear further into a ride
+  SOFT = 7, GATE = 8, STONES = 9, WIND = 10, QUIET = 11,        // these only appear further into a ride
+  BELL = 12, RAYS = 13, HALL = 14, STRIDE = 15;                 // and these only after about 1000 m
 const noSand = i => { const c = cell[i & MASK]; return c === 1 || c === 2; };   // no sand here
 
 // The natural dunes: a steady downhill + layered sine waves + noise.
@@ -233,7 +234,7 @@ function shape(x) {
     return lerp(base, d, w);
   }
   if (seg.type === QUIET) return lerp(base, d + 24 * Math.sin((x - seg.xa) / 300), w);   // long gentle rollers
-  if (seg.type === SOFT || seg.type === GATE || seg.type === WIND) return lerp(base, d, w);
+  if (seg.type === SOFT || seg.type === GATE || seg.type === WIND || seg.type >= BELL) return lerp(base, d, w);
   const k = clamp((x - (seg.g0 - seg.kLen)) / seg.kLen, 0, 1);
   if (seg.type === STONES && x > seg.g0) {                      // giant steps: gap, flat top, gap, flat top, gap
     const lip = line(seg.g0) - seg.kick, u = x - seg.g0, j = Math.floor(u / SPAN), f = u - j * SPAN;
@@ -266,6 +267,15 @@ function pick(list) {
   let q = Math.random() * sum; for (let i = 1; i < list.length; i += 2) if (list[i - 1] !== lastType && (q -= list[i]) <= 0) return list[i - 1];
   return list[0];
 }
+// The deep-desert things. You meet each one for the first time in a set order, and after that they come out of a
+// shuffled bag, so you see all of them before any repeats.
+const RARE = [[BELL, 1000], [RAYS, 1130], [HALL, 1300], [STRIDE, 1480]];
+function nextRare(m) {
+  if (met < RARE.length && m > RARE[met][1]) return RARE[met++][0];
+  if (!met) return 0;
+  if (!rareBag.length) { rareBag = RARE.slice(0, met).map(q => q[0]).sort(() => Math.random() - .5); if (met > 1 && rareBag[0] === lastType) rareBag.reverse(); }
+  return rareBag.shift();
+}
 const snap = x => Math.round(x / STEP) * STEP;
 function nextSegment(x) {
   const hard = clamp((x - startX) / TUNE.unitsPerMeter / 2600, 0, 1), r = Math.random();
@@ -275,10 +285,11 @@ function nextSegment(x) {
   else {
     // How far you have come decides what can show up, so the desert keeps changing.
     const m = (x - startX) / TUNE.unitsPerMeter, since = segCount - lastQuiet;
-    const danger = () => pick([ROCKS, 40, SOFT, m > 200 ? 22 : 0, GATE, m > 400 ? 17 : 0]);
+    const danger = () => pick([ROCKS, 40, SOFT, m > 200 ? 22 : 0, GATE, m > 400 ? 20 : 0]);
     if (m > 180 && since > (genZen ? 5 : 7) && lastType !== STONES) { type = QUIET; lastQuiet = segCount; }
+    else if (m > 1000 && segCount - lastRare > 3 && lastType !== STONES && lastType !== RAMP && lastType !== CANYON && lastType !== WIND) { type = nextRare(m) || PLAIN; lastRare = segCount; }
     else if (genZen) type = pick([PLAIN, 24, RAMP, 22, FLAGS, 20, WATER, 16, BRIDGE, 14, WIND, 18]);
-    else if (segCount - lastBig > 1 && r < .55) type = pick([RAMP, 24, FLAGS, 20, CANYON, 20, WATER, 13, BRIDGE, 12, WIND, m > 280 ? 18 : 0, STONES, m > 550 ? 18 : 0]);
+    else if (segCount - lastBig > 1 && r < .55) type = pick([RAMP, 24, FLAGS, 20, CANYON, 20, WATER, 13, BRIDGE, 12, WIND, m > 280 ? 16 : 0, STONES, m > 550 ? 5 : 0]);
     else type = Math.random() < .5 - hard * .2 ? PLAIN : danger();
     if (type >= RAMP && type !== SOFT && type !== GATE) lastBig = segCount;
   }
@@ -297,6 +308,10 @@ function nextSegment(x) {
   if (type === GATE) { s.n = Math.random() < hard * .6 ? 2 : 1; s.g0 = s.g1 = x + 860; len = 1300 + (s.n - 1) * 620; }
   if (type === STONES) { s.kick = 40; s.kLen = 240; s.g0 = snap(x + 640); s.g1 = s.g0 + SPAN * 2 + HOLE; len = 640 + SPAN * 2 + HOLE + 760; }
   if (type === WIND) { s.g0 = s.g1 = x + 560; len = 2000; }
+  if (type === BELL) { s.n = 3; s.g0 = x + 620; s.g1 = s.g0 + 1440; len = 2560; }
+  if (type === RAYS) { s.n = 4; s.g0 = x + 700; s.g1 = s.g0 + 1500; len = 2900; }
+  if (type === HALL) { s.g0 = x + 800; s.g1 = s.g0 + 150 * (6 + (Math.random() * 4 | 0)); len = s.g1 - x + 620; }
+  if (type === STRIDE) { s.n = 3; s.g0 = s.g1 = x + 1000; len = 2700; }
   if (type === QUIET) { len = rand(2300, 2900); s.g0 = s.g1 = x + len; }
   s.g0 = snap(s.g0); s.g1 = snap(s.g1); s.xb = snap(x + len);
   s.ya = dune(s.xa); s.yb = dune(s.xb);
@@ -306,7 +321,7 @@ function furnish() {
   const s = seg, L = s.xb - s.xa;
   for (let i = 0; i < 4; i++) {                                 // scenery
     const x = s.xa + Math.random() * L;
-    const room = s.type === GATE ? 170 : 60, end = s.g1 + (s.type === GATE ? (s.n - 1) * 620 : 0);
+    const room = s.type === GATE ? 170 : s.type >= BELL ? 250 : 60, end = s.g1 + (s.type === GATE ? (s.n - 1) * 620 : s.type === STRIDE ? 1150 : 0);
     if (s.type >= CANYON && x > s.g0 - room && x < end + room) continue;
     if (Math.random() < .75) { const k = Math.random() * 7 | 0; addProp(x, k, k > 2 ? rand(1.7, 3.1) : k === 0 ? rand(1, 2.6) : rand(.6, 1.1)); }
   }
@@ -356,8 +371,24 @@ function furnish() {
     const o = take(winds); o.x = s.g0; o.w = 380; o.used = false;
     for (let k = 0; k < 8; k++) { const x = s.g0 + 90 + k * 62; addCoin(x, heightAt(x) - 90 - Math.sin(k / 7 * PI) * 130 - k * 9); }
   }
+  if (s.type === BELL) for (let i = 0; i < s.n; i++) { const o = take(bells); o.x = s.g0 + i * 720; o.y = heightAt(o.x); o.a = Math.atan(slopeAt(o.x)); o.k = i; o.rung = false; o.sw = 0; o.sv = 0; }
+  if (s.type === RAYS) {
+    for (let i = 0; i < s.n; i++) { const o = take(rays); o.x = s.g0 + i * 430; o.t = -1; o.s = rand(.85, 1.2); o.hit = 0; o.y = 0; }
+    for (let k = 0; k < 9; k++) addCoin(s.g0 + 260 + k * 170, heightAt(s.g0 + 260 + k * 170) - 40 - 26 * (k % 2));
+  }
+  if (s.type === HALL) {                                        // the roof is also a line you can ride, if you glide onto it
+    const o = take(halls); o.x0 = s.g0; o.x1 = s.g1; o.y = heightAt(s.g0); o.k = heightAt(s.g1) - o.y; o.in = false; o.open = false;
+    const f = addFlags(s.g0 - 20, 0, 150, (s.g1 - s.g0 + 40) / 150, o.k / (s.g1 - s.g0)); f.y = o.y - f.drop * 20 - ROOF - 12; f.sag = 0;
+    for (let x = s.g0 + 90; x < s.g1 - 40; x += 50) addCoin(x, heightAt(x) - 24);
+  }
+  if (s.type === STRIDE) {
+    for (let i = 0; i < s.n; i++) { const o = take(striders); o.x = s.g0 + i * 470 + rand(-40, 40); o.p = Math.random(); o.s = i === s.n - 1 ? .72 : rand(.95, 1.1); o.step = 0; }
+    for (let k = 0; k < 14; k++) { const x = s.g0 - 120 + k * 100; addCoin(x, heightAt(x) - 28 - 12 * Math.sin(k * .9)); }
+  }
   if (s.type === QUIET) {                                       // nothing to dodge: a herd, birds, floating lights and a slow line of embers
     const o = take(quiets); o.x0 = s.xa; o.x1 = s.xb; o.herd = s.xa + L * .3; o.pace = 0; o.birds = s.xa + L * .72; o.fly = -1; o.n = 4 + (Math.random() * 3 | 0);
+    const far = (s.xa - startX) / TUNE.unitsPerMeter, q = Math.random();   // later on: a lantern caravan, or the great herd
+    o.kind = far > 900 && q < .36 ? 1 : far > 1600 && q < .75 ? 2 : 0; if (o.kind === 1) { o.n = 5; o.herd = s.xa + L * .42; } if (o.kind === 2) { o.n = 17; o.herd = s.xa + L * .36; }
     for (let k = 0; k < 18; k++) { const x = s.xa + L * .16 + k * 92; if (x < s.xb - 100) addCoin(x, heightAt(x) - 30 - 15 * Math.sin(k * .8)); }
   }
   if (s.type === FLAGS) {
@@ -392,18 +423,23 @@ function take(p) { const o = p[p.next]; p.next = (p.next + 1) % p.length; o.on =
 const rocks = pool(20, () => ({ on: false, x: 0, y: 0, r: 0, s: 0, past: false }));
 const coins = pool(260, () => ({ on: false, x: 0, y: 0 }));
 const balloons = pool(10, () => ({ on: false, x: 0, y: 0, r: 0, hit: 0, c: 0 }));
-const flags = pool(6, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0 }));
+const flags = pool(6, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0, sag: 15 }));
 const waters = pool(5, () => ({ on: false, g0: 0, g1: 0, y: 0 }));
 const gates = pool(4, () => ({ on: false, x: 0, y: 0, a: 0, broken: false }));
 const winds = pool(4, () => ({ on: false, x: 0, w: 0, used: false }));
-const quiets = pool(3, () => ({ on: false, x0: 0, x1: 0, herd: 0, pace: 0, birds: 0, fly: -1, n: 0 }));
+const quiets = pool(3, () => ({ on: false, x0: 0, x1: 0, herd: 0, pace: 0, birds: 0, fly: -1, n: 0, kind: 0 }));
+const bells = pool(6, () => ({ on: false, x: 0, y: 0, a: 0, k: 0, rung: false, sw: 0, sv: 0 }));   // sw, sv: how far it swings and how fast
+const rays = pool(8, () => ({ on: false, x: 0, y: 0, t: -1, s: 1, hit: 0 }));
+const halls = pool(3, () => ({ on: false, x0: 0, x1: 0, y: 0, k: 0, in: false, open: false }));
+const striders = pool(6, () => ({ on: false, x: 0, p: 0, s: 1, step: 0 }));
+const ROOF = 88;                                                // temple ceiling height
 function addGate(x) { const o = take(gates); o.x = x; o.y = heightAt(x); o.a = Math.atan(slopeAt(x)); o.broken = false; }
 const canyons = pool(6, () => ({ on: false, g0: 0, g1: 0, y0: 0, y1: 0, bridge: 0 }));
 const props = pool(50, () => ({ on: false, x: 0, y: 0, k: 0, s: 1 }));
 function addRock(x, y, r) { const o = take(rocks); o.x = x; o.y = y; o.r = r; o.s = Math.random() * 99 | 0; o.past = false; }
 function addCoin(x, y) { const o = take(coins); o.x = x; o.y = Math.min(y, heightAt(x) - 16); }
 function addBalloon(x, top, r) { const o = take(balloons); o.x = x; o.y = top + r; o.r = r; o.hit = 0; o.c = Math.random() * 3 | 0; }
-function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; }
+function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; o.sag = 15; return o; }
 function addCanyon(g0, g1, y0, y1, b) { const o = take(canyons); o.g0 = g0; o.g1 = g1; o.y0 = y0; o.y1 = y1; o.bridge = b; }
 function addProp(x, k, s) { const o = take(props); o.x = x; o.y = heightAt(x); o.k = k; o.s = s; }
 /* Trick names. Only one is ever on screen: new ones wait in line, and a name that waited too long is dropped.
@@ -426,7 +462,7 @@ function stepMsg(dt) {
 function clearMsg() { Msg.txt = ''; Msg.line.length = 0; }
 function wireY(f, x) {                                          // height of a flag line, sagging between poles
   const u = (x - f.x) / f.len, t = u - Math.floor(u);
-  return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * 15;
+  return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * f.sag;
 }
 // Particles live in flat number arrays: one slot per particle.
 const PN = 460, pX = new Float32Array(PN), pY = new Float32Array(PN), pVX = new Float32Array(PN), pVY = new Float32Array(PN),
@@ -439,7 +475,7 @@ function puff(x, y, vx, vy, life, size, kind) {                 // kind: 0 sand,
 function burst(n, x, y, vx, spread, kind, size) {
   for (let i = 0; i < n; i++) puff(x + rand(-8, 8), y + rand(-4, 4), vx + rand(-spread, spread), rand(-spread * 1.3, spread * .15), rand(.4, .95), rand(size * .5, size), kind);
 }
-function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, gates, winds, quiets, props]) for (const o of p) o.on = false; pT.fill(0); }
+function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, gates, winds, quiets, bells, rays, halls, striders, props]) for (const o of p) o.on = false; pT.fill(0); }
 
 /* ---------- 4. Sound ---------- */
 const Snd = {
@@ -479,6 +515,10 @@ const Snd = {
     const sf = this.sandF = c.createBiquadFilter(); sf.type = 'peaking'; sf.frequency.value = 4200; sf.gain.value = 8;
     const sg = this.sandG = c.createGain(); sg.gain.value = 0;
     src.connect(hp); hp.connect(sf); sf.connect(sg); sg.connect(master);
+    // Water: the same static, but only a narrow middle band of it, which sounds like a rush instead of a hiss.
+    const wa = this.waterF = c.createBiquadFilter(); wa.type = 'bandpass'; wa.frequency.value = 700; wa.Q.value = 1.1;
+    const wv = this.waterG = c.createGain(); wv.gain.value = 0;
+    src.connect(wa); wa.connect(wv); wv.connect(master);
     src.start();
     // Soft echo for the chimes.
     const bus = this.bus = c.createGain(), dl = c.createDelay(1), fb = c.createGain(), lp = c.createBiquadFilter(), wet = c.createGain();
@@ -502,6 +542,12 @@ const Snd = {
   flip(n) { for (let i = 0; i < 3 + n; i++) this.note(3 + i * 2, .12, 1.5, i * .075); },
   perfect() { this.note(5, .09, 1.1); this.note(8, .08, 1.3, .07); },
   grind(n) { this.note(3 + [0, 2, 4, 3, 5, 4, 7, 6][n % 8], .09, .8); },
+  // A bell is several pure tones that don't quite line up, all fading slowly.
+  bell(k) {
+    if (!this.ready()) return;
+    const c = this.ctx, t = c.currentTime, f = this.hz(k) / 2;
+    for (const [m, v, len] of [[1, .2, 4], [2, .13, 3], [2.76, .08, 2.2], [5.4, .03, 1]]) { const o = c.createOscillator(), g = c.createGain(); o.frequency.value = f * m; g.gain.setValueAtTime(v, t); g.gain.exponentialRampToValueAtTime(.0001, t + len); o.connect(g); g.connect(this.bus); o.start(t); o.stop(t + len); o.onended = () => g.disconnect(); }
+  },
   bounce() { this.note(0, .16, .7); this.note(4, .13, .9, .06); this.note(7, .11, 1.1, .12); },
   thud(vol, freq, len) {
     if (!this.ready()) return;
@@ -510,6 +556,23 @@ const Snd = {
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.001, t + len);
     s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 3); s.stop(t + len);
     s.onended = () => g.disconnect();
+  },
+  // One bubble: a short tone whose pitch slides up. That upward slide is what makes a drip sound wet.
+  plip(vol, delay) {
+    if (!this.ready() || this.voices > 14) return;
+    const c = this.ctx, t = c.currentTime + (delay || 0), o = c.createOscillator(), g = c.createGain(), f = rand(330, 900), len = rand(.05, .12);
+    o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f * rand(1.6, 2.3), t + len);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + len);
+    o.connect(g); g.connect(this.master); o.start(t); o.stop(t + len + .02); this.voices++; o.onended = () => { this.voices--; g.disconnect(); };
+  },
+  // Hitting the water: a burst of static that drops in pitch, then a few bubbles.
+  splash(vol) {
+    if (!this.ready()) return;
+    const c = this.ctx, t = this.splashT = c.currentTime, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), len = .35 + vol;
+    s.buffer = this.buf; f.type = 'bandpass'; f.Q.value = .7; f.frequency.setValueAtTime(1700, t); f.frequency.exponentialRampToValueAtTime(380, t + len);
+    g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(vol * 2.3, t + .025); g.gain.exponentialRampToValueAtTime(.001, t + len);
+    s.connect(f); f.connect(g); g.connect(this.master); s.start(t, Math.random() * 3); s.stop(t + len + .02); s.onended = () => g.disconnect();
+    for (let i = 0; i < 4; i++) this.plip(vol * .22, .1 + i * .07 + Math.random() * .05);
   },
   // A long, low rumble that swells and fades: the serpent is close.
   rumble(len) {
@@ -520,14 +583,18 @@ const Snd = {
     s.connect(f); f.connect(g); o.connect(og); og.connect(g); g.connect(this.master); s.start(t); o.start(t); s.stop(t + len); o.stop(t + len); o.onended = () => g.disconnect();
   },
   // Follow the rider. Every 4th frame is plenty and keeps Safari's audio queue short.
-  follow(dt, speed, onSand, storm, active) {
+  follow(dt, speed, onSand, storm, active, onWater) {
     if (!this.ctx) return;
+    if (onWater && !this.wet && this.ctx.currentTime - (this.splashT || -9) > .4) this.splash(.16 + speed / 5000);   // slid in from the bank
+    this.wet = onWater; if (onWater && (this.plipT = (this.plipT || 0) - dt) < 0) { this.plipT = rand(.05, .17); this.plip(rand(.02, .06), 0); }
     if (active && (this.padT -= dt) < 0) { this.padT = rand(4, 7); if (G.world) { this.thud(.5, 150, .9); this.note(-15, .13, 7, .1, true); } const r = [-10, -8, -7, -5][Math.random() * 4 | 0]; this.note(r, .05, 6, 0, true); this.note(r + 3, .035, 6, .4, true); }
     if (++this.step & 3) return;
     const t = this.ctx.currentTime, v = clamp((speed - 200) / 600, 0, 1);
     this.windG.gain.setTargetAtTime(active ? .1 + v * .42 + storm * .35 : .06, t, .15);
     this.windF.frequency.setTargetAtTime(260 + v * v * 1500 + storm * 500, t, .15);
     this.sandG.gain.setTargetAtTime(active && onSand ? .07 + v * .2 : 0, t, onSand ? .05 : .02);
+    this.waterG.gain.setTargetAtTime(active && onWater ? .42 + v * .45 : 0, t, onWater ? .06 : .12);
+    if (onWater) this.waterF.frequency.setTargetAtTime(rand(480, 1000) + v * 350, t, .05);                           // keeps wandering, so it laps and swirls
     this.sandF.frequency.setTargetAtTime(3400 + v * 2600, t, .1);
   },
   toggle() { this.on = !this.on; if (this.ctx) this.master.gain.setTargetAtTime(this.on ? .9 : 0, this.ctx.currentTime, .05); }
@@ -653,7 +720,7 @@ function land(surface, onWire) {
   R.gap = false;
   const wet = !onWire && cellAt(R.x) === 3;
   if (!onWire && R.air > .12) Hap.send('land', hit / 520);       // app only: harder landing = harder thump
-  if (!onWire) { burst(Math.min(wet ? 26 : 16, 4 + hit / (wet ? 20 : 40) | 0), R.x, R.y, R.v * .4, 70 + hit * (wet ? .3 : .12), wet ? 4 : 0, 4.4); if (big) Snd.thud(clamp(hit / 1400, .08, .3), 480, .2); }
+  if (!onWire) { burst(Math.min(wet ? 26 : 16, 4 + hit / (wet ? 20 : 40) | 0), R.x, R.y, R.v * .4, 70 + hit * (wet ? .3 : .12), wet ? 4 : 0, 4.4); if (wet) Snd.splash(clamp(hit / 1100, .12, .36)); else if (big) Snd.thud(clamp(hit / 1400, .08, .3), 480, .2); }
   return true;
 }
 
@@ -752,7 +819,28 @@ function stepWire(dt) {
   else R.y = wireY(f, R.x);
   hits();
 }
+// Where a leaping sand ray is right now: it bursts out, arcs over, and dives back in.
+const RAY_TIME = 1.9;
+function rayAt(o) { const x = o.x + 330 * o.t; o.px = x; o.y = heightAt(x) + 26 - 158 * o.s * Math.sin(clamp(o.t / RAY_TIME, 0, 1) * PI); return o; }
 function hits() {
+  for (const o of bells) if (o.on && !o.rung && Math.abs(R.x - o.x) < 30) {   // jump up into the bell to ring it
+    const alt = heightAt(R.x) - R.y; if (alt < 38 || alt > 158) continue;
+    o.rung = true; o.sv = 5; Snd.bell([0, 2, 4][o.k]); Hap.buzz([15, 60, 10], 1, 'bounce', .7); burst(9, o.x, o.y - 110, R.vx * .3, 90, 1, 3);
+    let all = o.k === 2; if (all) for (const q of bells) if (q.on && Math.abs(q.x - o.x) < 1500 && !q.rung) all = false;
+    trick(all ? 250 : 50, all ? 'All three bells' : '', all ? 2 : 1, .2); addBoost(1.5); if (all) { Snd.flip(2); }
+  }
+  for (const o of halls) if (o.on) {
+    const alt = heightAt(R.x) - R.y, inside = R.x > o.x0 - 14 && R.x < o.x1 + 14;
+    if (!inside || R.wire) { if (!inside) o.in = false; continue; }
+    if (!o.in && !o.open && R.x < o.x0 + 30 && alt > ROOF - 40 && alt < ROOF + 6) {   // jumped into the front of the temple
+      if (R.boost > 0 || R.lit > 0 || peaceful()) { o.open = true; if (!peaceful()) { burst(26, o.x0, R.y - 20, R.vx * .6, 170, 2, 9); Snd.thud(.5, 1300, .4); Hap.buzz(50, 1, 'smash'); G.shake = calm ? 0 : 5; } }
+      else { crash('Hit the temple roof'); return; }
+    }
+    if (alt < ROOF + 6) { o.in = true; if (alt > ROOF - 36) { R.y = heightAt(R.x) - ROOF + 36; R.vy = Math.max(R.vy, R.vx * slopeAt(R.x) + 30); } }   // inside, the ceiling just stops you
+  }
+  if (!R.ground && R.vy > -40) for (const o of rays) if (o.on && o.t > .1 && o.t < RAY_TIME - .15 && !o.hit) {   // land on its back for a gentle bounce
+    rayAt(o); const top = o.y - 12 * o.s; if (Math.abs(R.x - o.px) < 58 * o.s && R.y > top - 12 && R.y < top + 26) { o.hit = 1; R.y = top; R.vy = -430; R.air = 0; R.glide = false; R.links++; trick(80, '', true, .3); Snd.bounce(); Hap.buzz([25, 30, 25], 1, 'bounce', .7); burst(8, R.x, R.y, R.vx * .5, 80, 1, 3); }
+  }
   for (const o of gates) {                                      // the stone beam is only a problem if you jump
     if (!o.on || o.broken || Math.abs(R.x - o.x) > 62) continue;
     const alt = heightAt(R.x) - R.y; if (alt < 44 || alt > 108) continue;
@@ -1297,6 +1385,70 @@ function drawGate(o) {                                          // two standing 
   }
   ctx.restore();
 }
+function drawBell(o) {                                          // a tall timber frame with a bronze bell
+  ctx.save(); ctx.translate(o.x - cam.x, o.y - cam.y); ctx.rotate(o.a); ctx.strokeStyle = ctx.fillStyle = C.rock; ctx.lineCap = 'round';
+  ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-66, 12); ctx.lineTo(-52, -196); ctx.moveTo(66, 12); ctx.lineTo(52, -196); ctx.stroke();
+  ctx.lineWidth = 11; ctx.beginPath(); ctx.moveTo(-82, -186); ctx.quadraticCurveTo(0, -204, 82, -186); ctx.stroke(); ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-58, -160); ctx.lineTo(58, -160); ctx.stroke();
+  ctx.translate(0, -160); ctx.rotate(o.sw * .5); ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(0, 16); ctx.stroke();
+  if (o.rung) stamp(glowEmber, 0, 46, 70, clamp(Math.abs(o.sv) * .16, 0, .7));
+  ctx.fillStyle = '#7a4a26'; ctx.beginPath(); ctx.moveTo(-9, 14); ctx.quadraticCurveTo(0, 8, 9, 14); ctx.bezierCurveTo(24, 26, 17, 58, 31, 74); ctx.lineTo(-31, 74); ctx.bezierCurveTo(-17, 58, -24, 26, -9, 14); ctx.fill();
+  ctx.fillStyle = '#d39a4c'; ctx.beginPath(); ctx.moveTo(1, 12); ctx.quadraticCurveTo(6, 11, 9, 14); ctx.bezierCurveTo(24, 26, 17, 58, 31, 74); ctx.lineTo(13, 74); ctx.bezierCurveTo(6, 56, 12, 26, 1, 12); ctx.fill();
+  ctx.fillStyle = '#4c2b16'; ctx.fillRect(-31, 70, 62, 5); ctx.fillRect(-19, 50, 38, 2.5); dot(-o.sw * 10, 79, 5); ctx.restore();
+}
+function drawRay(o) {                                           // a giant gentle ray: wide wings, long tail, glowing spots
+  rayAt(o); const e = .03, ax = o.px, ay = o.y, t = o.t; o.t = t + e; rayAt(o); const a = Math.atan2(o.y - ay, o.px - ax); o.t = t; rayAt(o);
+  const f = Math.sin(o.t * 5.2) * 13; ctx.save(); ctx.translate(ax - cam.x, ay - cam.y); ctx.rotate(a * .85); ctx.scale(o.s, o.s);
+  ctx.strokeStyle = C.rock; ctx.lineCap = 'round'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(-36, 0); ctx.quadraticCurveTo(-80, -6 - f * .5, -128, 6 + f); ctx.stroke();
+  ctx.fillStyle = C.dune; ctx.beginPath(); ctx.moveTo(34, -3); ctx.quadraticCurveTo(8, -18 - f, -20, -46 - f * 1.5); ctx.quadraticCurveTo(-22, -16, -40, 0); ctx.fill();     // far wing
+  ctx.fillStyle = C.rock; ctx.beginPath(); ctx.moveTo(58, -1); ctx.quadraticCurveTo(38, -15, 0, -12); ctx.quadraticCurveTo(-26, -8, -42, 0); ctx.quadraticCurveTo(-16, 12, 22, 9); ctx.quadraticCurveTo(46, 8, 58, -1); ctx.fill();
+  ctx.beginPath(); ctx.moveTo(30, 2); ctx.quadraticCurveTo(12, 18 + f, -26, 44 + f * 1.6); ctx.quadraticCurveTo(-22, 14, -38, 1); ctx.fill();                               // near wing
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 1.8; ctx.beginPath(); ctx.moveTo(56, -3); ctx.quadraticCurveTo(38, -15, 0, -12); ctx.quadraticCurveTo(-22, -9, -38, -2); ctx.stroke();
+  for (let k = 0; k < 5; k++) stamp(glowEmber, 28 - k * 14, 0, 7, .6 + .4 * Math.sin(G.time * 5 - k)); ctx.fillStyle = '#ffe6ad'; dot(45, -3, 1.8); ctx.restore();
+}
+// The temple: part 0 is drawn behind you (walls, windows, roof), part 1 in front (a few pillars).
+function drawHall(o, part) {
+  const L = Math.hypot(o.x1 - o.x0, o.k), gap = L / Math.round(L / 150); ctx.save(); ctx.translate(o.x0 - cam.x, o.y - cam.y); ctx.rotate(Math.atan2(o.k, o.x1 - o.x0));
+  if (part) { ctx.fillStyle = C.fg; for (let x = gap * 1.5; x < L - 60; x += gap * 3) { ctx.fillRect(x - 6, -ROOF, 12, ROOF + 14); ctx.fillRect(x - 11, -ROOF, 22, 6); ctx.fillRect(x - 11, -4, 22, 18); } ctx.restore(); return; }
+  ctx.fillStyle = C.mesa; ctx.fillRect(-8, -ROOF, L + 16, ROOF + 12);
+  for (let x = gap / 2; x < L - 30; x += gap) {
+    ctx.fillStyle = C.low; ctx.beginPath(); ctx.moveTo(x - 17, -22); ctx.lineTo(x - 17, -52); ctx.arc(x, -52, 17, PI, TAU); ctx.lineTo(x + 17, -22); ctx.fill();     // window, and the light it throws on the floor
+    ctx.globalAlpha = .2; ctx.beginPath(); ctx.moveTo(x - 17, -66); ctx.lineTo(x + 17, -66); ctx.lineTo(x + 78, 8); ctx.lineTo(x + 24, 8); ctx.fill(); ctx.globalAlpha = 1;
+  }
+  ctx.fillStyle = C.rock;
+  for (let x = 0; x <= L + 1; x += gap) { ctx.fillRect(x - 8, -ROOF, 16, ROOF + 14); ctx.fillRect(x - 14, -ROOF, 28, 8); ctx.fillRect(x - 13, -7, 26, 20); }
+  ctx.beginPath(); ctx.moveTo(-40, -ROOF); ctx.lineTo(-46, -ROOF - 12); ctx.lineTo(L + 46, -ROOF - 12); ctx.lineTo(L + 40, -ROOF); ctx.fill();
+  const tower = (x, h) => { ctx.beginPath(); ctx.moveTo(x - 24, 14); ctx.lineTo(x - 18, -h); ctx.lineTo(x - 23, -h - 8); ctx.lineTo(x + 23, -h - 8); ctx.lineTo(x + 18, -h); ctx.lineTo(x + 24, 14); ctx.fill(); };
+  if (!o.open) { ctx.save(); ctx.beginPath(); ctx.rect(-60, -400, L + 120, 400 - ROOF); ctx.clip(); tower(-14, 172); tower(L + 14, 138); ctx.restore(); }   // towers sit above the doorways, so the way in stays clear
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(-46, -ROOF - 12); ctx.lineTo(L + 46, -ROOF - 12); ctx.stroke();
+  for (let x = gap; x < L - 20; x += gap) { stamp(glowEmber, x, -ROOF + 22, 26, .75 + .15 * Math.sin(G.time * 3 + x)); ctx.fillStyle = '#ffe6ad'; dot(x, -ROOF + 22, 3.6); }
+  ctx.restore();
+}
+/* Stilt walkers: huge calm animals on very long legs. Each foot stays planted while the body moves over it, then
+   lifts and swings forward. The knee is placed so both halves of the leg always reach. */
+function drawStrider(o, front) {
+  const s = o.s, H = 292 * s, S = 94 * s, top = heightAt(o.x) - H + Math.sin(o.p * 4 * PI) * 4 * s, bx = o.x - cam.x, by = top - cam.y;
+  ctx.lineCap = ctx.lineJoin = 'round'; ctx.strokeStyle = ctx.fillStyle = front ? C.rock : C.ridge;
+  for (let k = 0; k < 4; k++) {
+    if ((k > 1 ? 1 : 0) !== front) continue;
+    const ph = ((o.p + [.5, 0, 0, .5][k]) % 1 + 1) % 1, hip = (k % 2 ? 54 : -54) * s, swing = ph > .6 ? (ph - .6) / .4 : 0, fx = hip + (ph < .6 ? S * (1 - 2 * ph / .6) : -S + 2 * S * smooth(swing));
+    const gy = heightAt(o.x + fx) - top - Math.sin(swing * PI) * 46 * s, kx = (hip + fx) / 2 + (k % 2 ? 20 : -16) * s + swing * 20 * s, ky = gy * .5 - Math.sin(swing * PI) * 16 * s;
+    ctx.lineWidth = 8.5 * s; ctx.beginPath(); ctx.moveTo(bx + hip, by + 8 * s); ctx.lineTo(bx + kx, by + ky); ctx.stroke(); ctx.lineWidth = 5.4 * s; ctx.beginPath(); ctx.moveTo(bx + kx, by + ky); ctx.lineTo(bx + fx, by + gy); ctx.stroke();
+    ctx.beginPath(); ctx.ellipse(bx + kx, by + ky, 6 * s, 7 * s, 0, 0, TAU); ctx.ellipse(bx + fx + 4 * s, by + gy, 12 * s, 5 * s, 0, 0, TAU); ctx.fill();
+  }
+  if (!front) return;
+  ctx.save(); ctx.translate(bx, by); ctx.scale(s, s); const n = Math.sin(o.p * TAU) * 5, w = Math.sin(G.time * 1.3 + o.p) * 6;
+  ctx.beginPath(); ctx.moveTo(-84, -4); ctx.bezierCurveTo(-66, -44, 34, -50, 78, -24); ctx.quadraticCurveTo(122, -34 + n, 132, -74 + n); ctx.quadraticCurveTo(138, -90 + n, 156, -88 + n); ctx.quadraticCurveTo(190, -80 + n, 196, -72 + n); ctx.quadraticCurveTo(176, -66 + n, 156, -66 + n); ctx.quadraticCurveTo(148, -20 + n, 92, 8); ctx.bezierCurveTo(40, 32, -50, 30, -84, -4); ctx.fill();   // body, neck and long head in one shape
+  ctx.lineWidth = 5; ctx.beginPath(); ctx.moveTo(-78, -4); ctx.quadraticCurveTo(-112, 12, -118 + w, 58); ctx.stroke(); ctx.lineWidth = 2.6; ctx.beginPath(); ctx.moveTo(150, -88 + n); ctx.quadraticCurveTo(138, -106 + n, 118, -110 + n); ctx.stroke();
+  ctx.fillStyle = '#a8392a'; ctx.beginPath(); ctx.moveTo(-44, -36); ctx.quadraticCurveTo(0, -48, 38, -40); ctx.lineTo(44, 2); ctx.quadraticCurveTo(0, 14, -48, 4); ctx.fill(); ctx.fillStyle = '#e6d3ad'; ctx.fillRect(-46, -6, 90, 3);   // a woven blanket
+  ctx.strokeStyle = C.rock; ctx.lineWidth = 1.8; for (let k = -1; k <= 1; k++) { const x = k * 34, X = x + w * .6; ctx.beginPath(); ctx.moveTo(x, 8); ctx.lineTo(X, 40); ctx.stroke(); stamp(glowEmber, X, 45, 20, .9); ctx.fillStyle = '#ffe6ad'; dot(X, 45, 4); }
+  ctx.fillStyle = '#ffe6ad'; dot(160, -79 + n, 2.4); ctx.restore();
+}
+function camel(x, y, a, s, p) {                                 // one of the caravan, carrying a pack and a lantern
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a * .7); ctx.scale(s, s); const b = Math.sin(p * 2) * 1.2;
+  ctx.lineWidth = 3; ctx.beginPath(); for (const [lx, o] of [[-13, 0], [-9, PI], [11, PI * .5], [15, PI * 1.5]]) { const q = Math.sin(p + o) * 5; ctx.moveTo(lx, -20 + b); ctx.lineTo(lx + q * .3 + 1, -10); ctx.lineTo(lx + q, 0); } ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(-19, -20 + b); ctx.quadraticCurveTo(-18, -32 + b, -8, -32 + b); ctx.quadraticCurveTo(0, -46 + b, 8, -32 + b); ctx.quadraticCurveTo(18, -31 + b, 22, -26 + b); ctx.quadraticCurveTo(30, -26 + b, 31, -42 + b); ctx.quadraticCurveTo(33, -49 + b, 45, -45 + b); ctx.lineTo(45, -41 + b); ctx.lineTo(37, -39 + b); ctx.quadraticCurveTo(38, -18 + b, 20, -17 + b); ctx.quadraticCurveTo(0, -13 + b, -19, -20 + b); ctx.fill();
+  const c = ctx.fillStyle; ctx.fillStyle = '#a8392a'; ctx.fillRect(-9, -36 + b, 18, 13); ctx.fillStyle = c; stamp(glowEmber, -20, -22 + b, 13, .9); ctx.fillStyle = '#ffe6ad'; dot(-20, -22 + b, 2.4); ctx.fillStyle = c; ctx.restore();
+}
 function drawWinds(x0, x1) {
   for (const o of winds) {
     if (!o.on || o.x + o.w < x0 - 40 || o.x > x1 + 40) continue;
@@ -1325,7 +1477,8 @@ function drawQuiet(x0, x1) {
       stamp(glowEmber, bx - cam.x, heightAt(bx) - cam.y - 20 - f * 260, 9 + hash(k, 324) * 10, Math.sin(f * PI) * .75);
     }
     ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = ctx.lineJoin = 'round';
-    for (let k = 0; k < o.n; k++) { const bx = o.herd - k * 52 - hash(k, 331) * 22; if (bx < x0 - 40 || bx > x1 + 40 || cellAt(bx)) continue; const run = clamp(o.pace / 300, 0, 1); antelope(bx - cam.x, heightAt(bx) - cam.y + 2, Math.atan(slopeAt(bx)) * .8, .82 + hash(k, 332) * .3 - (k === o.n - 1 ? .28 : 0), run ? G.time * 11 + k * 1.7 : k, run); }
+    if (o.kind === 1) for (let k = 0; k < o.n; k++) { const bx = o.herd - k * 88; if (bx > x0 - 60 && bx < x1 + 60 && !cellAt(bx)) camel(bx - cam.x, heightAt(bx) - cam.y + 2, Math.atan(slopeAt(bx)), 1.05 - (k === o.n - 1 ? .3 : 0), G.time * 2.6 + k); }
+    else for (let k = 0; k < o.n; k++) { const bx = o.herd - k * (o.kind ? 37 : 52) - hash(k, 331) * 22; if (bx < x0 - 40 || bx > x1 + 40 || cellAt(bx)) continue; const run = clamp(o.pace / 300, 0, 1); antelope(bx - cam.x, heightAt(bx) - cam.y + 2, Math.atan(slopeAt(bx)) * .8, .82 + hash(k, 332) * .3 - (k === o.n - 1 ? .28 : 0), run ? G.time * 11 + k * 1.7 : k, run); }
     if (o.fly < 6) for (let k = 0; k < 11; k++) {               // birds: sitting still, then up and away together
       const t = Math.max(0, o.fly - k * .05), up = o.fly < 0 ? 0 : t, bx = o.birds + (k - 5) * 17 + up * (150 + hash(k, 341) * 150), y = heightAt(o.birds + (k - 5) * 17) - cam.y - 5 - up * (70 + hash(k, 342) * 60) - up * up * 16, f = up ? Math.sin(G.time * 15 + k * 1.3) * 6 : 0, x = bx - cam.x;
       if (!up) { ctx.beginPath(); ctx.ellipse(x, y, 5, 3, -.2, 0, TAU); ctx.fill(); dot(x + 4.5, y - 3.5, 1.9); }
@@ -1524,16 +1677,22 @@ function draw() {
   ctx.setTransform(q, 0, 0, q, sh ? Math.sin(G.time * 71) * sh * k : 0, sh ? Math.cos(G.time * 83) * sh * k : 0);
   const x0 = cam.x - 20, x1 = cam.x + V.w / z + 20, bot = V.h / z + 40;
   drawCanyons(x0, x1, bot);
-  for (const f of flags) if (f.on && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
+  for (const f of flags) if (f.on && f.sag && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
   ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = 'round';
   if (G.world) drawDeepProps(x0, x1); else for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
   drawWinds(x0, x1); drawQuiet(x0, x1); for (const o of gates) if (o.on && o.x > x0 - 140 && o.x < x1 + 140) drawGate(o);
+  for (const o of bells) if (o.on && o.x > x0 - 160 && o.x < x1 + 160) drawBell(o);
+  for (const o of halls) if (o.on && o.x1 > x0 - 200 && o.x0 < x1 + 200) drawHall(o, 0);
+  for (const o of striders) if (o.on && o.x > x0 - 320 && o.x < x1 + 320) drawStrider(o, 0);
+  for (const o of rays) if (o.on && o.t >= 0) drawRay(o);
   for (const o of balloons) if (o.on && o.x > x0 - 220 && o.x < x1 + 220) drawBalloon(o);
   for (const o of rocks) if (o.on && o.x > x0 - 40 && o.x < x1 + 40) drawRock(o);
   drawWater(x0, x1); drawTerrain(x0, x1, bot);
   for (const c of canyons) if (c.on && c.bridge && c.g1 > x0 && c.g0 < x1) drawBridge(c);
   for (const o of coins) if (o.on && o.x > x0 && o.x < x1) { const x = o.x - cam.x, y = o.y - cam.y + Math.sin(G.time * 3 + o.x * .03) * 2.5; stamp(glowEmber, x, y, 17, .7); ctx.fillStyle = '#fff0c2'; ctx.beginPath(); ctx.moveTo(x, y - 6.5); ctx.lineTo(x + 4.6, y); ctx.lineTo(x, y + 6.5); ctx.lineTo(x - 4.6, y); ctx.fill(); }
   drawParticles(); drawScarf(); drawRider(); drawSoft(x0, x1);
+  for (const o of halls) if (o.on && o.x1 > x0 - 200 && o.x0 < x1 + 200) drawHall(o, 1);
+  for (const o of striders) if (o.on && o.x > x0 - 320 && o.x < x1 + 320) drawStrider(o, 1);
   ctx.setTransform(k, 0, 0, k, 0, 0); (G.world ? drawFrontDeep : drawFront)(); drawStorm();
   // trick names go on last so nothing covers them
   const f = V.h > V.w ? 29 : 23; ctx.textAlign = 'center'; ctx.lineJoin = 'round'; ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(32,16,38,.6)'; ctx.fillStyle = '#fff';
@@ -1552,12 +1711,25 @@ function ease(key, target, time, dt) {
   cam[vk] = (cam[vk] - w * t) * e; cam[key] = target + (c + t) * e;
 }
 // Quiet stretches: the score fades back, the view widens, and the animals wake up as you come close.
+function stepLife(dt) {
+  for (const o of bells) if (o.on && o.rung) { o.sv += (-o.sw * 26 - o.sv * .7) * dt; o.sw += o.sv * dt; }          // swings like a pendulum, slowly settling
+  for (const o of rays) if (o.on) {
+    if (o.t < 0) { if (R.x > o.x - 400 && R.x < o.x + 500) { o.t = 0; Snd.thud(.14, 300, .5); Snd.note(1, .05, 1.6, .1, true); } else continue; }
+    const was = o.t; o.t += dt; if (o.t > RAY_TIME) { o.on = false; continue; }
+    rayAt(o); if (was < .32 || o.t > RAY_TIME - .3) for (let k = 0; k < 2; k++) puff(o.px + rand(-34, 34), heightAt(o.px) - 2, rand(60, 300), rand(-150, -20), rand(.5, 1), rand(3, 7), 0);
+  }
+  for (const o of striders) if (o.on) {
+    if (Math.abs(o.x - R.x) > 2600) continue;
+    o.x += 98 * o.s * dt; o.p += dt / 3.2; const n = Math.floor(o.p * 4); if (n !== o.step) { o.step = n; const d = Math.abs(o.x - R.x); if (d < 700) { Snd.thud(.2 * (1 - d / 700), 160, .5); Hap.send('land', .25 * (1 - d / 700)); } }
+  }
+}
 function stepQuiet(dt) {
   let on = 0;
   for (const o of quiets) {
     if (!o.on) continue;
     if (R.x > o.x0 && R.x < o.x1 - 250) on = 1;
-    if (R.x > o.herd - 460 && cellAt(o.herd) === 0 && o.herd < o.x1) { o.pace += ((R.x > o.herd + 260 ? 0 : 415) - o.pace) * Math.min(1, 1.6 * dt); o.herd += o.pace * dt; }
+    const wake = [460, 1400, 760][o.kind], fast = [415, 58, 445][o.kind];
+    if (R.x > o.herd - wake && cellAt(o.herd) === 0 && o.herd < o.x1) { o.pace += ((o.kind !== 1 && R.x > o.herd + 260 ? 0 : fast) - o.pace) * Math.min(1, 1.6 * dt); o.herd += o.pace * dt; }
     if (o.fly < 0 && R.x > o.birds - 330) { o.fly = 0; Snd.note(9, .04, 1.2); Snd.note(11, .035, 1.4, .12); } if (o.fly >= 0) o.fly += dt;
   }
   if (on && G.quiet < .02 && G.state === 'play') { S.stormOn = 0; if (G.world && beast.t < 0) beast.wait = Math.min(beast.wait, 1.6); Snd.padT = 0; }   // in the deep desert, the serpent passes by
@@ -1590,13 +1762,13 @@ function update(dt) {
   R.tuck += ((spinning ? 1 : 0) - R.tuck) * e; R.wing += ((R.glide ? 1 : 0) - R.wing) * e;
   for (let i = 0; i < PN; i++) if (pT[i] > 0) { pT[i] -= dt; pVY[i] += (pK[i] === 3 ? -4 : pK[i] === 2 ? 900 : pK[i] === 1 ? 160 : 420) * dt; pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; }
   for (const o of balloons) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2.4);
-  stepMsg(dt); stepQuiet(dt);
+  stepMsg(dt); stepLife(dt); stepQuiet(dt);
   if (Math.random() < dt * (14 + S.storm * 50)) { const x = cam.x + Math.random() * V.w / cam.z; if (!cellAt(x)) puff(x, heightAt(x) - 2, rand(70, 170), rand(-26, -6) + slopeAt(x) * 90, rand(.8, 1.7), rand(1.6, 3.4), 3); }  // loose sand on the wind
   const left = R.boost > 0 ? Math.max(.1, R.boost / R.boostFull) : 0;       // how much of the scarf should be lit
   R.lit = left > R.lit ? Math.min(left, R.lit + dt * 7) : left;              // lights up fast, then burns down exactly with the timer
   if (left > 0 && !R.dead && Math.random() < dt * 26) { const i = Math.min(SN - 1, Math.round(R.lit * (SN - 1))); puff(dX[i], dY[i], R.vx * .35 + rand(-30, 30), rand(-60, 10), .45, 2.4, 1); }
   smoothScarf(); stepCamera(dt); stepSky(dt); if (G.state !== 'over') stepBeast(dt);
-  Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead, Math.max(S.storm, S.rain * .45), G.state !== 'over');
+  Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead && cellAt(R.x) !== 3, Math.max(S.storm, S.rain * .45), G.state !== 'over', R.ground && !R.dead && cellAt(R.x) === 3);
   if (R.dead && G.state === 'play' && R.deadT > 1.25) gameOver();
   if (G.state === 'play') hud(dt);
   if (G.state === 'over' && G.count < 1) { G.count = calm ? 1 : Math.min(1, G.count + dt * 1.6); put('oDist', Math.round(G.final * (1 - Math.pow(1 - G.count, 3))).toLocaleString('en-US')); }  // count up
@@ -1616,6 +1788,9 @@ function hud(dt) {
   for (const o of gates) if (o.on && o.x - R.x > 0 && o.x - R.x < 950) hint('Stone gate: stay low, don\'t jump', 'gate');
   if (cellAt(R.x + 620) === 4) hint('Soft sand slows you down. Jump it', 'soft');
   for (const o of winds) if (o.on && o.x - R.x > 0 && o.x - R.x < 800) hint('Rising wind will carry you', 'wind');
+  for (const o of bells) if (o.on && o.x - R.x > 0 && o.x - R.x < 900) hint('Jump up to ring the bells', 'bell');
+  for (const o of rays) if (o.on && o.t < 0 && o.x - R.x > 0 && o.x - R.x < 900) hint('Sand rays are friendly. Land on one!', 'ray');
+  for (const o of halls) if (o.on && o.x0 - R.x > 0 && o.x0 - R.x < 1000) hint('Temple ahead: stay low, or glide onto the roof', 'hall');
   if (seen.steps !== true) for (const c of canyons) if (c.on && !c.bridge && c.g1 - c.g0 > 1000 && c.g0 - R.x > 0 && c.g0 - R.x < 900) hint('Giant steps: just ride off the edge', 'steps');
   if (G.zen) return;
   put('distN', String(m)); put('score', (G.tricks + G.chain * G.mult).toLocaleString('en-US') + ' points');
@@ -1625,7 +1800,7 @@ function hud(dt) {
 }
 function show(name) { for (const id of ['hud', 'menu', 'pause', 'over']) cls(id, 'on', id === name || (id === 'hud' && name === 'pause')); }
 function newWorld() {                                           // fresh dunes, rider at the top
-  clearMsg(); clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; lastQuiet = 0; lastType = 0; G.quiet = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
+  clearMsg(); clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; lastRare = 0; rareBag = []; met = 0; lastQuiet = 0; lastType = 0; G.quiet = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
   cell.fill(0); carve.fill(0); S.stormOn = S.storm = 0; S.stormT = G.world ? rand(16, 28) : rand(35, 60);
   seg.type = PLAIN; seg.xa = 0; seg.xb = 0; genI = 0; pBase = 0;
   hgt.fill(dune(0)); slp.fill(0); nextSegment(0); segCount = 1; growTerrain(6000);
@@ -1634,7 +1809,7 @@ function newWorld() {                                           // fresh dunes, 
 }
 function beginStats() {
   Object.assign(G, { state: 'play', x0: R.x, coins: 0, coinRun: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1, charge: G.zen ? 1 : 0, glideReady: G.zen });
-  genZen = G.zen; startX = R.x; segCount = Math.max(segCount, 5); I.down = false; I.lastTap = -9;
+  genZen = G.zen; startX = R.x; segCount = Math.max(segCount, 5); met = 0; rareBag = []; I.down = false; I.lastTap = -9;
   document.body.classList.toggle('zen', G.zen); hintT = 0; cls('hint', 'on', false); hudT = 0; show('hud');
 }
 const startRun = () => { if (G.state === 'menu') beginStats(); };  // the start screen flows straight into the ride
