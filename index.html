@@ -114,7 +114,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 </div>
 
 <div id="menu" class="layer on">
-  <div id="ver">Version 15</div>
+  <div id="ver">Version 18</div>
   <div><h1>Dunewake</h1><p class="go">Tap to ride</p></div>
   <div class="low">
     <div id="bestM"></div><div class="turn">Turn off rotation lock and hold your phone sideways</div>
@@ -160,7 +160,7 @@ button{transition:transform .15s}.layer.on button:active{transform:scale(.96)}
 /* ---------- 1. Settings and helpers ---------- */
 const BODY = 0.53;       // rider drawing size
 const DROP = 0.33;       // average steepness of the desert
-const VERSION = 'Version 15';   // shown on the start screen; raise it with every update
+const VERSION = 'Version 18';   // shown on the start screen; raise it with every update
 const TUNE = {
   gravity: 670,         // pull while in the air
   slopePull: 620,       // how hard a slope speeds you up or slows you down
@@ -176,7 +176,7 @@ const TUNE = {
   glideTime: 4.6,
   unitsPerMeter: 22,
   cleanBoost: 1.8,      // seconds of smashing after a clean landing
-  phaseMeters: 400      // distance for each of the 7 sky moods
+  phaseMeters: 400      // distance for each sky mood
 };
 const PI = Math.PI, TAU = PI * 2;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -206,11 +206,12 @@ const hgt = new Float64Array(RING);   // height at each point
 const slp = new Float32Array(RING);   // slope at each point
 const cell = new Uint8Array(RING);    // piece between point i and i+1: 0 sand, 1 open canyon, 2 bridge, 3 water, 4 soft sand
 const carve = new Uint8Array(RING);   // did the board touch here? (draws the groove)
-let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0, lastRare = 0, rareBag = [], met = 0;
+let seed = 1, genI = 0, startX = 0, genZen = true, segCount = 0, lastBig = 0, lastRare = 0, used = [];
 const seg = { type: 0, xa: 0, xb: 0, ya: 0, yb: 0, g0: 0, g1: 0, kick: 0, kLen: 0, far: 0, n: 0, dip: 0 };
 const PLAIN = 0, ROCKS = 1, RAMP = 2, FLAGS = 3, CANYON = 4, BRIDGE = 5, WATER = 6,
   SOFT = 7, GATE = 8, STONES = 9, WIND = 10, QUIET = 11,        // these only appear further into a ride
-  BELL = 12, RAYS = 13, HALL = 14, STRIDE = 15;                 // and these only after about 1000 m
+  BELL = 12, RAYS = 13, HALL = 14, STRIDE = 15,
+  ROPES = 16, WALL = 17, CAVE = 18, BONES = 19, JELLY = 20, STARS = 21, TUMBLE = 22;
 const noSand = i => { const c = cell[i & MASK]; return c === 1 || c === 2; };   // no sand here
 
 // The natural dunes: a steady downhill + layered sine waves + noise.
@@ -234,7 +235,8 @@ function shape(x) {
     return lerp(base, d, w);
   }
   if (seg.type === QUIET) return lerp(base, d + 24 * Math.sin((x - seg.xa) / 300), w);   // long gentle rollers
-  if (seg.type === SOFT || seg.type === GATE || seg.type === WIND || seg.type >= BELL) return lerp(base, d, w);
+  const wide = seg.type === ROPES || seg.type === WALL;
+  if (seg.type === SOFT || seg.type === GATE || seg.type === WIND || (seg.type >= BELL && !wide)) return lerp(base, d, w);
   const k = clamp((x - (seg.g0 - seg.kLen)) / seg.kLen, 0, 1);
   if (seg.type === STONES && x > seg.g0) {                      // giant steps: gap, flat top, gap, flat top, gap
     const lip = line(seg.g0) - seg.kick, u = x - seg.g0, j = Math.floor(u / SPAN), f = u - j * SPAN;
@@ -242,7 +244,7 @@ function shape(x) {
     return lip + 100 * (f < HOLE ? j + f / HOLE : j + 1);
   }
   if (x <= seg.g0) d -= seg.kick * k * k * (1.35 - .35 * k);     // the upward lip, eased near the top
-  else if (seg.type === CANYON || seg.type === BRIDGE) {
+  else if (seg.type === CANYON || seg.type === BRIDGE || wide) {
     if (x < seg.g1) {
       const t = (x - seg.g0) / (seg.g1 - seg.g0);
       d = lerp(line(seg.g0) - seg.kick, line(seg.g1) + seg.far, t);
@@ -254,10 +256,12 @@ function shape(x) {
   }
   return lerp(base, d, w);
 }
+const ROPE = 540;                                               // length of one rope between two balloons
 const HOLE = 156, SPAN = 456;                                   // stepping stones: gap width, and gap + stone
 function cellFor(x) {
   if (x < seg.g0 || x >= seg.g1) return 0;
   if (seg.type >= CANYON && seg.type <= WATER) return seg.type - CANYON + 1;
+  if (seg.type === ROPES || seg.type === WALL) return genZen ? 0 : 1;   // in Zen there is sand below, so you can't fall
   return seg.type === SOFT ? 4 : seg.type === STONES && (x - seg.g0) % SPAN < HOLE ? 1 : 0;
 }
 let lastQuiet = 0, lastType = 0;
@@ -267,14 +271,15 @@ function pick(list) {
   let q = Math.random() * sum; for (let i = 1; i < list.length; i += 2) if (list[i - 1] !== lastType && (q -= list[i]) <= 0) return list[i - 1];
   return list[0];
 }
-// The deep-desert things. You meet each one for the first time in a set order, and after that they come out of a
-// shuffled bag, so you see all of them before any repeats.
-const RARE = [[BELL, 1000], [RAYS, 1130], [HALL, 1300], [STRIDE, 1480]];
+// The special things, and how many meters into a ride each can first show up. Every ride uses each one once before any
+// repeats, in a random order, and things you have never seen before (on this phone) go first.
+const RARE = [[JELLY, 400], [ROPES, 400], [WALL, 400], [STARS, 600], [BONES, 850], [BELL, 950], [RAYS, 1050], [CAVE, 1150], [HALL, 1250], [STRIDE, 1400]];
 function nextRare(m) {
-  if (met < RARE.length && m > RARE[met][1]) return RARE[met++][0];
-  if (!met) return 0;
-  if (!rareBag.length) { rareBag = RARE.slice(0, met).map(q => q[0]).sort(() => Math.random() - .5); if (met > 1 && rareBag[0] === lastType) rareBag.reverse(); }
-  return rareBag.shift();
+  const open = RARE.filter(q => m > q[1]).map(q => q[0]); if (!open.length) return 0;
+  let can = open.filter(t => !used.includes(t)); if (!can.length) { used = used.slice(-1); can = open.filter(t => !used.includes(t)); }
+  const fresh = can.filter(t => !G.met[t]); if (fresh.length) can = fresh; if (!can.length) return 0;
+  const t = can[Math.random() * can.length | 0]; used.push(t); if (G.state === 'play' && !G.met[t]) { G.met[t] = 1; save(); }
+  return t;
 }
 const snap = x => Math.round(x / STEP) * STEP;
 function nextSegment(x) {
@@ -285,13 +290,13 @@ function nextSegment(x) {
   else {
     // How far you have come decides what can show up, so the desert keeps changing.
     const m = (x - startX) / TUNE.unitsPerMeter, since = segCount - lastQuiet;
-    const danger = () => pick([ROCKS, 40, SOFT, m > 200 ? 22 : 0, GATE, m > 400 ? 20 : 0]);
+    const danger = () => pick([ROCKS, 40, SOFT, m > 200 ? 22 : 0, GATE, m > 400 ? 20 : 0, TUMBLE, m > 250 ? 18 : 0]);
     if (m > 180 && since > (genZen ? 5 : 7) && lastType !== STONES) { type = QUIET; lastQuiet = segCount; }
-    else if (m > 1000 && segCount - lastRare > 3 && lastType !== STONES && lastType !== RAMP && lastType !== CANYON && lastType !== WIND) { type = nextRare(m) || PLAIN; lastRare = segCount; }
+    else if (m > 400 && segCount - lastRare > 2 && lastType !== WALL && lastType !== ROPES && lastType !== STONES && lastType !== RAMP && lastType !== CANYON && lastType !== WIND) { type = nextRare(m) || PLAIN; lastRare = segCount; }
     else if (genZen) type = pick([PLAIN, 24, RAMP, 22, FLAGS, 20, WATER, 16, BRIDGE, 14, WIND, 18]);
     else if (segCount - lastBig > 1 && r < .55) type = pick([RAMP, 24, FLAGS, 20, CANYON, 20, WATER, 13, BRIDGE, 12, WIND, m > 280 ? 16 : 0, STONES, m > 550 ? 5 : 0]);
     else type = Math.random() < .5 - hard * .2 ? PLAIN : danger();
-    if (type >= RAMP && type !== SOFT && type !== GATE) lastBig = segCount;
+    if (type >= RAMP && type !== SOFT && type !== GATE && type !== TUMBLE) lastBig = segCount;
   }
   lastType = type;
 
@@ -312,6 +317,13 @@ function nextSegment(x) {
   if (type === RAYS) { s.n = 4; s.g0 = x + 700; s.g1 = s.g0 + 1500; len = 2900; }
   if (type === HALL) { s.g0 = x + 800; s.g1 = s.g0 + 150 * (6 + (Math.random() * 4 | 0)); len = s.g1 - x + 620; }
   if (type === STRIDE) { s.n = 3; s.g0 = s.g1 = x + 1000; len = 2700; }
+  if (type === ROPES) { s.kick = 30; s.kLen = 240; s.far = 55; s.g0 = x + 560; s.g1 = s.g0 + 30 + ROPE * 3 + 140 + 130; len = s.g1 - x + 760; }
+  if (type === WALL) { s.kick = 90; s.far = 55; s.g0 = x + 640; s.g1 = s.g0 + 1350; len = s.g1 - x + 760; }
+  if (type === CAVE) { s.g0 = x + 500; s.g1 = s.g0 + 1700; len = 2700; }
+  if (type === BONES) { s.g0 = x + 560; s.g1 = s.g0 + 1050; len = 2150; }
+  if (type === JELLY) { s.n = 5; s.g0 = x + 640; s.g1 = s.g0 + 640 * 4; len = s.g1 - x + 900; }
+  if (type === STARS) { s.g0 = x + 300; s.g1 = x + 2300; len = 2600; }
+  if (type === TUMBLE) { s.n = 2 + (Math.random() * 2 | 0); len = 1500; s.g0 = s.g1 = x + len; }
   if (type === QUIET) { len = rand(2300, 2900); s.g0 = s.g1 = x + len; }
   s.g0 = snap(s.g0); s.g1 = snap(s.g1); s.xb = snap(x + len);
   s.ya = dune(s.xa); s.yb = dune(s.xb);
@@ -342,8 +354,8 @@ function furnish() {
   }
   if (s.type === RAMP) {                                        // sometimes the sky holds a ring or a diamond of embers
     const x = s.g0 + 470, y = heightAt(s.g0) - 120, q = Math.random();
-    if (q < .3) for (let i = 0; i < 18; i++) addCoin(x + Math.cos(i / 18 * TAU) * 105, y + Math.sin(i / 18 * TAU) * 105);
-    else if (q < .55) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) addCoin(x + (a - b) * 34, y + (a + b) * 38);
+    if (q < .45) addRing(x, y);
+    else if (q < .65) for (let a = -2; a <= 2; a++) for (let b = -2; b <= 2; b++) addCoin(x + (a - b) * 34, y + (a + b) * 38);
   }
   if (s.type === RAMP && Math.random() < .35) addBalloon(s.g0 + 700, heightAt(s.g0 + 700) - 130, 125);
   if (s.type === CANYON) {
@@ -378,13 +390,45 @@ function furnish() {
   }
   if (s.type === HALL) {                                        // the roof is also a line you can ride, if you glide onto it
     const o = take(halls); o.x0 = s.g0; o.x1 = s.g1; o.y = heightAt(s.g0); o.k = heightAt(s.g1) - o.y; o.in = false; o.open = false;
-    const f = addFlags(s.g0 - 20, 0, 150, (s.g1 - s.g0 + 40) / 150, o.k / (s.g1 - s.g0)); f.y = o.y - f.drop * 20 - ROOF - 12; f.sag = 0;
+    const f = addFlags(s.g0 - 20, 0, 150, (s.g1 - s.g0 + 40) / 150, o.k / (s.g1 - s.g0)); f.y = o.y - f.drop * 20 - ROOF - 12; f.sag = 0; f.tag = 'Roof';
     for (let x = s.g0 + 90; x < s.g1 - 40; x += 50) addCoin(x, heightAt(x) - 24);
   }
   if (s.type === STRIDE) {
     for (let i = 0; i < s.n; i++) { const o = take(striders); o.x = s.g0 + i * 470 + rand(-40, 40); o.p = Math.random(); o.s = i === s.n - 1 ? .72 : rand(.95, 1.1); o.step = 0; }
     for (let k = 0; k < 14; k++) { const x = s.g0 - 120 + k * 100; addCoin(x, heightAt(x) - 28 - 12 * Math.sin(k * .9)); }
   }
+  if (s.type === ROPES) {                                       // three ropes, each a little lower, hung between balloons
+    let x = s.g0 + 30, y = heightAt(s.g0) + 30; const c = Math.random() * 3 | 0;
+    if (!genZen) addCanyon(s.g0, s.g1, heightAt(s.g0), heightAt(s.g1), 0).deep = true;
+    for (let i = 0; i < 3; i++) {
+      const f = addFlags(x, y, ROPE, 1, .2); f.sag = 30; f.pole = i ? 0 : 1; f.tag = 'Rope';
+      for (let k = 0; k < 5; k++) { const u = k - 2, X = x + ROPE * .55 + u * 40; addCoin(X, wireY(f, X) - (i === 1 ? 84 - u * u * 9 : 20)); }
+      y += ROPE * .2; const r = G.world ? 92 : 118, o = addBalloon(x + ROPE + 35, y - r * 2.62, r); o.moor = true; o.c = (c + i) % 3; x += ROPE + 70; if (i < 2) y += 62;
+    }
+    addRing(x + 130, y + 14);
+  }
+  if (s.type === WALL) {
+    if (!genZen) addCanyon(s.g0, s.g1, heightAt(s.g0), heightAt(s.g1), 0).deep = true;
+    const o = take(walls); o.x0 = s.g0 + 170; o.x1 = s.g1 - 260; o.y = heightAt(s.g0) - 20; o.k = .24; o.seed = Math.random() * 999 | 0; o.n = 0;
+    for (let k = 0; k < 12; k++) { const x = o.x0 + 110 + k * 64; addCoin(x, o.y + (x - o.x0) * o.k + 18 + Math.sin(k * .8) * 34); }
+    addRing(o.x1 + 150, o.y + (o.x1 - o.x0) * o.k + 72);
+  }
+  if (s.type === CAVE) {
+    const o = take(caves); o.x0 = s.g0; o.x1 = s.g1; o.seed = Math.random() * 999 | 0; o.last = -1; o.lit.fill(0);
+    for (let x = s.g0 + 150; x < s.g1 - 100; x += 62) addCoin(x, heightAt(x) - 30 - 20 * Math.sin((x - s.g0) / 130));
+  }
+  if (s.type === BONES) {                                       // the spine is a line you can ride, arching up from the tail
+    const o = take(bones); o.x0 = s.g0; o.x1 = s.g1; const y = heightAt(s.g0) - 12;
+    const f = o.f = addFlags(s.g0, y, s.g1 - s.g0, 1, (heightAt(s.g1) - 12 - y) / (s.g1 - s.g0)); f.sag = 0; f.arch = 150; f.tag = 'Bone';
+    for (let k = 0; k < 9; k++) { const x = s.g0 + 260 + k * 64; addCoin(x, wireY(f, x) - 24); }
+  }
+  if (s.type === JELLY) {
+    const g = Math.random();
+    for (let i = 0; i < s.n; i++) { const o = take(jellies), x = s.g0 + i * 640; o.x = x; o.y = heightAt(x) - [44, 92, 132, 150, 120][i]; o.r = i ? rand(40, 48) : 46; o.k = i; o.g = g; o.hit = 0; }
+    const e = s.g1, y = heightAt(e) - 120; addRing(e + 270, y - 180);
+  }
+  if (s.type === STARS) { const o = take(showers); o.x0 = s.g0; o.x1 = s.g1; o.t = 0; }
+  if (s.type === TUMBLE) for (let i = 0; i < s.n; i++) { const o = take(tumbles); o.x = s.xa + 800 + i * 430; o.y = heightAt(o.x); o.r = rand(15, 20); o.vy = 0; o.a = 0; o.go = false; o.past = false; o.seed = Math.random() * 99 | 0; }
   if (s.type === QUIET) {                                       // nothing to dodge: a herd, birds, floating lights and a slow line of embers
     const o = take(quiets); o.x0 = s.xa; o.x1 = s.xb; o.herd = s.xa + L * .3; o.pace = 0; o.birds = s.xa + L * .72; o.fly = -1; o.n = 4 + (Math.random() * 3 | 0);
     const far = (s.xa - startX) / TUNE.unitsPerMeter, q = Math.random();   // later on: a lantern caravan, or the great herd
@@ -422,8 +466,18 @@ function pool(n, make) { const a = []; for (let i = 0; i < n; i++) a.push(make()
 function take(p) { const o = p[p.next]; p.next = (p.next + 1) % p.length; o.on = true; return o; }
 const rocks = pool(20, () => ({ on: false, x: 0, y: 0, r: 0, s: 0, past: false }));
 const coins = pool(260, () => ({ on: false, x: 0, y: 0 }));
-const balloons = pool(10, () => ({ on: false, x: 0, y: 0, r: 0, hit: 0, c: 0 }));
-const flags = pool(6, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0, sag: 15 }));
+const balloons = pool(16, () => ({ on: false, x: 0, y: 0, r: 0, hit: 0, c: 0, moor: false }));
+const flags = pool(14, () => ({ on: false, x: 0, y: 0, len: 0, n: 0, drop: 0, sag: 15, arch: 0, pole: 2, tag: 'Flag' }));
+const rings = pool(8, () => ({ on: false, x: 0, y: 0, got: 0 }));
+const walls = pool(3, () => ({ on: false, x0: 0, x1: 0, y: 0, k: 0, seed: 0, n: 0, tr: new Float32Array(160) }));   // tr: the line your board carves
+const caves = pool(3, () => ({ on: false, x0: 0, x1: 0, seed: 0, last: -1, lit: new Float32Array(24) }));
+const bones = pool(3, () => ({ on: false, x0: 0, x1: 0, f: null }));
+const jellies = pool(12, () => ({ on: false, x: 0, y: 0, r: 0, k: 0, g: 0, hit: 0 }));
+const showers = pool(3, () => ({ on: false, x0: 0, x1: 0, t: 0 }));
+const stars = pool(16, () => ({ on: false, x: 0, y: 0, t: 0 }));
+const tumbles = pool(8, () => ({ on: false, x: 0, y: 0, r: 0, vy: 0, a: 0, go: false, past: false, seed: 0 }));
+const RINGR = 62;                                               // radius of a ring of embers
+function addRing(x, y) { const o = take(rings); o.x = x; o.y = y; o.got = 0; for (let i = 0; i < 14; i++) addCoin(x + Math.cos(i / 14 * TAU) * RINGR, y + Math.sin(i / 14 * TAU) * RINGR); }
 const waters = pool(5, () => ({ on: false, g0: 0, g1: 0, y: 0 }));
 const gates = pool(4, () => ({ on: false, x: 0, y: 0, a: 0, broken: false }));
 const winds = pool(4, () => ({ on: false, x: 0, w: 0, used: false }));
@@ -434,13 +488,13 @@ const halls = pool(3, () => ({ on: false, x0: 0, x1: 0, y: 0, k: 0, in: false, o
 const striders = pool(6, () => ({ on: false, x: 0, p: 0, s: 1, step: 0 }));
 const ROOF = 88;                                                // temple ceiling height
 function addGate(x) { const o = take(gates); o.x = x; o.y = heightAt(x); o.a = Math.atan(slopeAt(x)); o.broken = false; }
-const canyons = pool(6, () => ({ on: false, g0: 0, g1: 0, y0: 0, y1: 0, bridge: 0 }));
+const canyons = pool(9, () => ({ on: false, deep: false, g0: 0, g1: 0, y0: 0, y1: 0, bridge: 0 }));
 const props = pool(50, () => ({ on: false, x: 0, y: 0, k: 0, s: 1 }));
 function addRock(x, y, r) { const o = take(rocks); o.x = x; o.y = y; o.r = r; o.s = Math.random() * 99 | 0; o.past = false; }
 function addCoin(x, y) { const o = take(coins); o.x = x; o.y = Math.min(y, heightAt(x) - 16); }
-function addBalloon(x, top, r) { const o = take(balloons); o.x = x; o.y = top + r; o.r = r; o.hit = 0; o.c = Math.random() * 3 | 0; }
-function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; o.sag = 15; return o; }
-function addCanyon(g0, g1, y0, y1, b) { const o = take(canyons); o.g0 = g0; o.g1 = g1; o.y0 = y0; o.y1 = y1; o.bridge = b; }
+function addBalloon(x, top, r) { const o = take(balloons); o.x = x; o.y = top + r; o.r = r; o.hit = 0; o.c = Math.random() * 3 | 0; o.moor = false; return o; }
+function addFlags(x, y, len, n, drop) { const o = take(flags); o.x = x; o.y = y; o.len = len; o.n = n; o.drop = drop; o.sag = 15; o.arch = 0; o.pole = 2; o.tag = 'Flag'; return o; }
+function addCanyon(g0, g1, y0, y1, b) { const o = take(canyons); o.g0 = g0; o.g1 = g1; o.y0 = y0; o.y1 = y1; o.bridge = b; o.deep = false; return o; }
 function addProp(x, k, s) { const o = take(props); o.x = x; o.y = heightAt(x); o.k = k; o.s = s; }
 /* Trick names. Only one is ever on screen: new ones wait in line, and a name that waited too long is dropped.
    They also wait while a hint is showing. */
@@ -462,7 +516,7 @@ function stepMsg(dt) {
 function clearMsg() { Msg.txt = ''; Msg.line.length = 0; }
 function wireY(f, x) {                                          // height of a flag line, sagging between poles
   const u = (x - f.x) / f.len, t = u - Math.floor(u);
-  return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * f.sag;
+  return f.y + f.drop * (x - f.x) + 4 * t * (1 - t) * f.sag - (f.arch ? f.arch * Math.sin(u * PI) ** 2 : 0);
 }
 // Particles live in flat number arrays: one slot per particle.
 const PN = 460, pX = new Float32Array(PN), pY = new Float32Array(PN), pVX = new Float32Array(PN), pVY = new Float32Array(PN),
@@ -475,7 +529,7 @@ function puff(x, y, vx, vy, life, size, kind) {                 // kind: 0 sand,
 function burst(n, x, y, vx, spread, kind, size) {
   for (let i = 0; i < n; i++) puff(x + rand(-8, 8), y + rand(-4, 4), vx + rand(-spread, spread), rand(-spread * 1.3, spread * .15), rand(.4, .95), rand(size * .5, size), kind);
 }
-function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, gates, winds, quiets, bells, rays, halls, striders, props]) for (const o of p) o.on = false; pT.fill(0); }
+function clearPools() { for (const p of [rocks, coins, balloons, flags, canyons, waters, gates, winds, quiets, bells, rays, halls, striders, rings, walls, caves, bones, jellies, showers, stars, tumbles, props]) for (const o of p) o.on = false; pT.fill(0); }
 
 /* ---------- 4. Sound ---------- */
 const Snd = {
@@ -484,6 +538,7 @@ const Snd = {
   // iOS only allows sound to start inside a real touch, so this runs on touch end.
   unlock() {
     if (G.state === 'pause') return;
+    this.route();
     if (!this.ctx) {
       const AC = window.AudioContext || window.webkitAudioContext;
       if (!AC) return;
@@ -491,6 +546,9 @@ const Snd = {
     }
     if (this.ctx.state !== 'running' && !document.hidden) { const p = this.ctx.resume(); if (p && p.catch) p.catch(() => {}); }
   },
+  // iPhones normally mute web games in silent mode. Saying "playback" makes ours count like a music app, so it still
+  // plays. With sound off it goes back to "ambient", which lets your own music keep going.
+  route() { try { const a = navigator.audioSession, want = this.on ? 'playback' : 'ambient'; if (a && a.type !== want) a.type = want; } catch (e) {} },
   build(c) {
     this.ctx = c;
     const master = this.master = c.createGain(); master.gain.value = this.on ? .9 : 0;
@@ -597,7 +655,7 @@ const Snd = {
     if (onWater) this.waterF.frequency.setTargetAtTime(rand(480, 1000) + v * 350, t, .05);                           // keeps wandering, so it laps and swirls
     this.sandF.frequency.setTargetAtTime(3400 + v * 2600, t, .1);
   },
-  toggle() { this.on = !this.on; if (this.ctx) this.master.gain.setTargetAtTime(this.on ? .9 : 0, this.ctx.currentTime, .05); }
+  toggle() { this.on = !this.on; this.route(); if (this.ctx) this.master.gain.setTargetAtTime(this.on ? .9 : 0, this.ctx.currentTime, .05); }
 };
 
 /* ---------- Vibration ----------
@@ -624,13 +682,13 @@ const Hap = {
 /* ---------- 5. Rider ---------- */
 const R = {
   x: 0, y: 0, vx: 0, vy: 0, v: 0, ang: 0, spin: 0, turned: 0,
-  ground: true, wire: null, glide: false, dead: false, why: '',
+  ground: true, wire: null, wall: null, wallT: 0, wu: 0, wv: 0, glide: false, dead: false, why: '',   // wu, wv: place and speed up/down the cliff wall
   air: 0, coyote: 0, boost: 0, boostFull: 1, lit: 0, push: 0,
   place: '', gap: false, links: 0,   // what this flight has been through so far show: 0, bend: 0, crouch: 0, tuck: 0, wing: 0, grindT: 0, grindN: 0,
   bx: 0, by: 0, bvx: 0, bvy: 0, ba: 0,                          // the loose board after a wipeout
   deadT: 0, spray: 0
 };
-const G = {                                                     // the current run
+const G = { met: {},                                                   // the current run
   state: 'menu', world: 1, zen: false, x0: 0, coins: 0, coinRun: 0, coinT: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1,
   charge: 0, glideReady: false, best: 0, sky: 0, quiet: 0, shake: 0, time: 0, hinted: 0, overAt: 0
 };
@@ -651,9 +709,9 @@ function trick(points, name, multUp, charge) {
 function bank() { G.tricks += G.chain * G.mult; G.chain = 0; G.mult = 1; }
 
 // Call at every take-off. place = where you took off from.
-function takeOff(place) { R.place = place; R.gap = false; }
+function takeOff(place) { R.place = place; R.gap = false; }     // place: '', 'Flag', 'Rope', 'Wall'...
 function jump(power) {
-  takeOff(R.wire || (R.coyote > 0 && R.place === 'Flag') ? 'Flag' : '');
+  takeOff(R.wire ? R.wire.tag : R.wall ? 'Wall' : R.coyote > 0 ? R.place : ''); if (R.wall) { R.wall = null; R.wallT = .35; }
   R.vy = Math.max(R.vy - power, -900); R.ground = false; R.wire = null; R.air = 0; R.turned = 0; R.spin = 0; R.coyote = 0; R.bend = -7;
   burst(7, R.x - 10, R.y, R.vx * .3, 60, 0, 3.4);
   Snd.thud(.16, 700, .14); if (Hap.app || !Hap.iphone) Hap.buzz(12, 60, 'jump', .5);      // iPhones already tick from the tap itself
@@ -662,13 +720,13 @@ function press() {
   I.down = true; I.t = 0; I.used = false; I.tapAge = 0;
   if (G.state !== 'play' || R.dead) return;
   const now = G.time, dbl = now - I.lastTap < .32; I.lastTap = now;
-  if (R.ground || R.wire || (R.coyote > 0 && R.vy > -50)) jump(TUNE.jump);
+  if (R.ground || R.wire || R.wall || (R.coyote > 0 && R.vy > -50)) jump(TUNE.jump);
   else if (dbl) toggleGlide();
 }
 function release() { I.down = false; }
 function toggleGlide() {
   I.used = true;
-  if (R.ground || R.dead || R.wire) return;
+  if (R.ground || R.dead || R.wire || R.wall) return;
   if (R.glide) { R.glide = false; return; }
   if (!G.glideReady && !G.zen) return;
   R.glide = true; R.ang = wrapA(R.ang); R.spin = 0; R.turned = 0;
@@ -677,10 +735,10 @@ function toggleGlide() {
 function crash(why) {
   if (R.dead) return;
   if (peaceful()) {                                             // Zen: a puff of sand and you carry on
-    R.ground = true; R.glide = false; R.wire = null; R.y = heightAt(R.x); R.ang = Math.atan(slopeAt(R.x)); R.spin = 0; R.turned = 0;
+    R.ground = true; R.glide = false; R.wire = R.wall = null; R.y = heightAt(R.x); R.ang = Math.atan(slopeAt(R.x)); R.spin = 0; R.turned = 0;
     R.v = Math.max(TUNE.minSpeed, R.v * .7); burst(16, R.x, R.y, R.v * .5, 90, 0, 5); Snd.thud(.2, 500, .3); return;
   }
-  R.dead = true; R.why = why; R.deadT = 0; R.glide = false; R.wire = null; R.boost = 0;
+  R.dead = true; R.why = why; R.deadT = 0; R.glide = false; R.wire = R.wall = null; R.boost = 0;
   if (R.ground) { R.vx = R.v * Math.cos(R.ang); R.vy = -170; }
   R.ground = false; R.spin = 8; R.vx *= .7;
   R.bx = R.x; R.by = R.y - 4; R.bvx = R.vx * 1.15; R.bvy = -300; R.ba = R.ang;
@@ -705,12 +763,12 @@ function land(surface, onWire) {
   const hit = Math.abs(-R.vx * s + R.vy * c);
   R.ang = surface; R.spin = 0; R.turned = 0; R.bend += clamp(hit / 45, 2, 11); R.glide = false;
   // Add up everything this flight did. Only special tricks get a name on screen, to keep things calm.
-  const where = R.place === 'Flag' ? 'Flag' : R.gap ? 'Canyon' : '', links = R.links + (flips > 0);   // links = tricks in a row without touching the sand
+  const where = R.place || (R.gap ? 'Canyon' : ''), links = R.links + (flips > 0);   // links = tricks in a row without touching the sand
   R.links = onWire ? links + 1 : 0;
   if (flips > 0) {
     let name = flips === 1 ? 'Backflip' : flips === 2 ? 'Double backflip' : flips + '× backflip';
     if (where) name = where + ' ' + (flips > 2 ? name : name[0].toLowerCase() + name.slice(1));
-    trick(100 * flips * flips + (where === 'Flag' ? 80 : where ? 120 : 0), where || flips > 1 ? name : '', where ? 2 : 1, .5 * flips);
+    trick(100 * flips * flips + (R.place ? 80 : where ? 120 : 0), where || flips > 1 ? name : '', where ? 2 : 1, .5 * flips);
     R.push += 110 * flips; addBoost(2.2 + flips * .5); Snd.flip(flips); Hap.buzz([20, 40, 35], 1, 'flip', .55 + flips * .2);
   } else if (big && off < TUNE.perfectAngle && !onWire) {
     trick(20, '', false, .12);
@@ -730,6 +788,8 @@ function stepRider(dt) {
   R.boost = Math.max(0, R.boost - dt); I.t += dt; I.tapAge += dt;
   if (R.ground || R.wire) { const d = R.push * Math.min(1, 4 * dt); R.push -= d; R.v = Math.min(R.v + d, TUNE.maxSpeed); }  // speed boosts pour in over about half a second
   if (R.wire) return stepWire(dt);
+  if (R.wall) return stepWall(dt);
+  R.wallT = Math.max(0, R.wallT - dt);
   if (R.ground) {
     const a = Math.atan(slopeAt(R.x));
     let acc = TUNE.slopePull * Math.sin(a) - TUNE.drag * R.v * R.v - TUNE.rub;
@@ -785,6 +845,12 @@ function stepAir(dt) {
     const d = R.spin * dt; R.ang += d; R.turned += d;
   }
   R.x += R.vx * dt; R.y += R.vy * dt;
+  // a cliff wall catches you from the side, unless you are spinning or gliding
+  if (R.wallT <= 0 && !R.glide) for (const o of walls) {
+    if (!o.on || R.x < o.x0 || R.x > o.x1 - 60) continue;
+    const u = R.y - wallY(o, R.x); if (u < -120 || u > 200 || R.vy < o.k * R.vx - 260) continue;
+    if (land(Math.atan(o.k), true)) { R.wall = o; R.wu = u; R.wv = clamp(R.vy - o.k * R.vx, -220, 220); R.grindT = 0; R.grindN = 0; trick(40, '', true, .15); Snd.thud(.14, 600, .2); Hap.buzz(15, 60, 'land', .5); return; }
+  }
   // flag lines catch you from above
   for (let i = 0; i < flags.length; i++) {
     const f = flags[i];
@@ -815,10 +881,25 @@ function stepWire(dt) {
   R.v = clamp(R.v + (sl * 420 + 40 - TUNE.drag * .5 * R.v * R.v * .5) * dt, TUNE.minSpeed, TUNE.maxSpeed);
   R.vx = R.v * Math.cos(a); R.vy = R.v * Math.sin(a); R.x += R.vx * dt; R.ang += wrapA(a - R.ang) * Math.min(1, 14 * dt);
   if ((R.grindT += dt) > .16) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Snd.grind(R.grindN); Hap.buzz(7, 60, 'grind', .6); puff(R.x, R.y, R.vx * .5, rand(-90, -20), .5, 3, 1); }
-  if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; takeOff('Flag'); }
+  if (R.x > f.x + f.len * f.n) { R.wire = null; R.air = .2; R.turned = 0; R.spin = 0; R.coyote = .13; takeOff(f.tag); }
   else R.y = wireY(f, R.x);
   hits();
 }
+const wallY = (o, x) => o.y + (x - o.x0) * o.k;                  // the middle of the wall
+// Carving along a cliff: you stick to it, sink slowly, and hop off at the end.
+function stepWall(dt) {
+  const o = R.wall; R.v = clamp(R.v + ((R.v < 520 ? 130 : 20) - TUNE.drag * .4 * R.v * R.v * .5) * dt, TUNE.minSpeed, TUNE.maxSpeed);
+  R.wv += (26 - R.wv) * Math.min(1, 4 * dt); R.wu += R.wv * dt; if (R.wu < -105) { R.wu = -105; R.wv = Math.max(0, R.wv); }
+  const c = 1 / Math.hypot(1, o.k); R.vx = R.v * c; R.x += R.vx * dt; R.vy = o.k * R.vx + R.wv; R.y = wallY(o, R.x) + R.wu;
+  R.ang += wrapA(Math.atan2(R.vy, R.vx) - R.ang) * Math.min(1, 10 * dt);
+  const i = Math.floor((R.x - o.x0) / 12); if (i >= 0 && i < o.tr.length) { while (o.n < i) o.tr[o.n++] = 1e6; if (o.n === i) o.tr[o.n++] = R.wu; }
+  if ((R.grindT += dt) > .2) { R.grindT = 0; R.grindN++; trick(12, '', R.grindN % 6 === 0, .035); Hap.buzz(7, 60, 'grind', .5); }
+  if (Math.random() < dt * 50) puff(R.x - 10, R.y, R.vx * rand(.1, .5), rand(-50, 40), rand(.4, .9), rand(2, 4.4), 0);
+  if (R.x > o.x1) { R.wall = null; R.wallT = .5; R.air = .1; R.turned = 0; R.spin = 0; R.coyote = .13; takeOff('Wall'); R.vy -= 210; }
+  hits();
+}
+const caveRoof = (o, x) => 176 + 70 * (1 - smooth((x - o.x0) / 240)) + 60 * smooth((x - o.x1 + 240) / 240) + 22 * noise(x / 90, o.seed);   // how high the cave ceiling is
+const jellyY = o => o.y + Math.sin(G.time * 1.5 + o.x) * 4 + (o.hit > 0 ? Math.sin(o.hit * PI) * 14 : 0);
 // Where a leaping sand ray is right now: it bursts out, arcs over, and dives back in.
 const RAY_TIME = 1.9;
 function rayAt(o) { const x = o.x + 330 * o.t; o.px = x; o.y = heightAt(x) + 26 - 158 * o.s * Math.sin(clamp(o.t / RAY_TIME, 0, 1) * PI); return o; }
@@ -837,6 +918,27 @@ function hits() {
       else { crash('Hit the temple roof'); return; }
     }
     if (alt < ROOF + 6) { o.in = true; if (alt > ROOF - 36) { R.y = heightAt(R.x) - ROOF + 36; R.vy = Math.max(R.vy, R.vx * slopeAt(R.x) + 30); } }   // inside, the ceiling just stops you
+  }
+  for (const o of rings) if (o.on && !o.got && Math.abs(R.x - o.x) < 34 && Math.abs(R.y - 15 - o.y) < 40) {     // through the middle
+    o.got = 1; for (const c of coins) if (c.on && Math.hypot(c.x - o.x, c.y - o.y) < RINGR + 30) { c.on = false; G.coins++; puff(c.x, c.y, R.vx * .6, rand(-60, 20), .7, 3.4, 1); if (!G.zen) G.tricks += 5; }
+    trick(150, 'Sun ring', true, .5); addBoost(3); R.links++; Snd.flip(4); Hap.buzz([20, 30, 30], 1, 'flip', .8); burst(14, o.x, o.y, R.vx * .6, 130, 1, 4);
+  }
+  for (const o of caves) if (o.on && R.x > o.x0 && R.x < o.x1) {   // the ceiling only stops you, and every crystal you pass sings
+    const top = heightAt(R.x) - caveRoof(o, R.x) + 34; if (R.y < top) { R.y = top; R.vy = Math.max(R.vy, R.vx * slopeAt(R.x) + 20); }
+    const k = Math.floor((R.x - o.x0 - 90) / 95); if (k !== o.last && k >= 0 && k < 17) { o.last = k; o.lit[k] = 1; Snd.note([0, 2, 4, 7, 5, 4, 2, 5, 7, 9, 7, 5, 4, 7, 9, 10, 12][k], .1, 2.2); Snd.note([0, 2, 4, 7, 5, 4, 2, 5, 7, 9, 7, 5, 4, 7, 9, 10, 12][k] - 5, .05, 2.6, .05, true); Hap.buzz(6, 60, 'coin', .3); }
+  }
+  for (const o of tumbles) if (o.on && !o.past) {                  // tumbleweeds never end a ride, they just slow you
+    if (Math.abs(R.x - o.x) < o.r + 9 && R.y > o.y - o.r * 1.9 && !R.wire) {
+      const ok = R.boost > 0 || R.lit > 0 || peaceful(); o.on = false; burst(16, o.x, o.y - o.r, R.vx * .7, 150, 2, 4); Snd.thud(ok ? .25 : .35, ok ? 1400 : 500, .25); Hap.buzz(30, 1, 'smash', .5);
+      if (ok) trick(30, '', true, .15); else { R.push = 0; R.v *= .66; R.vx *= .66; }
+    } else if (R.x > o.x + o.r) { o.past = true; if (!R.ground) { trick(25, '', true, .08); Snd.note(6, .07, .8); } }
+  }
+  if (!R.ground && !R.wall && R.vy > -20) for (const o of jellies) if (o.on && Math.abs(R.x - o.x) < o.r + 14) {   // each jelly tosses you toward the next one
+    const top = jellyY(o) - o.r * .8; if (R.y < top - 14 || R.y > top + 24 || o.hit > .6) continue;
+    let to = null; for (const q of jellies) if (q.on && q.g === o.g && q.k === o.k + 1) to = q;
+    R.vx = clamp(R.vx, 430, 600); let vy = -430; if (to) { const t = (to.x - R.x) / R.vx, dy = to.y - to.r * .8 - top; vy = clamp((dy - .5 * TUNE.gravity * t * t) / t, -520, -150); }
+    o.hit = 1; R.y = top; R.vy = vy; R.glide = false; R.air = 0; R.links++; trick(40 + o.k * 20, o.k === 4 && R.links >= 5 ? 'All the jellies' : '', true, .15);
+    Snd.note(o.k * 2, .15, 1.3); Snd.note(o.k * 2 + 2, .1, 1.5, .07); Hap.buzz([25, 30, 25], 1, 'bounce', .6); burst(8, R.x, R.y, R.vx * .5, 80, 1, 3);
   }
   if (!R.ground && R.vy > -40) for (const o of rays) if (o.on && o.t > .1 && o.t < RAY_TIME - .15 && !o.hit) {   // land on its back for a gentle bounce
     rayAt(o); const top = o.y - 12 * o.s; if (Math.abs(R.x - o.px) < 58 * o.s && R.y > top - 12 && R.y < top + 26) { o.hit = 1; R.y = top; R.vy = -430; R.air = 0; R.glide = false; R.links++; trick(80, '', true, .3); Snd.bounce(); Hap.buzz([25, 30, 25], 1, 'bounce', .7); burst(8, R.x, R.y, R.vx * .5, 80, 1, 3); }
@@ -977,18 +1079,21 @@ const OASIS = [
 const DEEP = [
   /* bleached day   */ ['7c6849', 'a98f66', 'd8c398', 'f1e4c3', 'd3bf97', 'decca6', 'c0a67c', 'a98a60', '8b6b48', 'd2a166', '66432b', 'f9e2b2', '241810', '17100d', '4b3424', 'fff4d6', 'fffbee'],
   /* burning dust   */ ['7a3f1a', 'aa5c26', 'd4853a', 'f1b566', 'cb8443', 'db9651', 'ae6831', '8f5025', '6e391b', 'bd6c2c', '431f10', 'ffcf88', '1a0c07', '140906', '46220f', 'ffcb78', 'ffe8b4'],
+  /* jade storm     */ ['1f2b20', '3c5138', '71875a', 'b9c283', '66794f', '758a5c', '4f6142', '3c4c35', '28352a', '4d5636', '141b13', 'e6eba6', '0a0f0a', '080b08', '1e271d', 'e2f09a', 'f6fbd0'],
   /* red dusk       */ ['1b1115', '481e1f', '8d3823', 'd9742f', '783323', '90442a', '5d271e', '451b19', '2f1314', '592919', '150a0a', 'ff9d58', '0a0506', '080405', '2b1311', 'ff8b3e', 'ffb45f'],
   /* cold moonlight */ ['04070c', '0e171f', '22343f', '53717b', '2d424c', '3c545e', '233741', '1a2a33', '121d25', '2f4047', '0a1015', 'bad4d6', '04070a', '030506', '142027', '8fb5bf', 'e7f2f2'],
   /* eclipse        */ ['2b2a27', '55524a', 'a0977b', 'dccfa6', '9b9074', 'aca083', '857a60', '6b604b', '4f4637', '8f7550', '2a2018', 'fff0c4', '14100c', '0f0c0a', '352a20', 'fff3cd', '14100d']
 ];
 const C = {}, live = new Float32Array(KEYS.length * 3), grad = {};
+// A color partway between two of the live colors.
+const mix = (a, b, t) => { const i = KEYS.indexOf(a) * 3, j = KEYS.indexOf(b) * 3, c = k => lerp(live[i + k], live[j + k], t) | 0; return 'rgb(' + c(0) + ',' + c(1) + ',' + c(2) + ')'; };
 const rgba = (k, a) => { const i = KEYS.indexOf(k) * 3; return 'rgba(' + (live[i] | 0) + ',' + (live[i + 1] | 0) + ',' + (live[i + 2] | 0) + ',' + a + ')'; };
 // Where the sun and moon sit, and how starry, misty and rainy each mood is (same order as above).
 let SETS = null;
 let SUNX, SUNY, MOONX, MOONY, STAR, MIST, RAIN;
 const WORLDS = [
   { name: 'Oasis', sets: toRGB(OASIS), sx: [.66, .58, .68, .72, .3, .3, .46], sy: [.44, .64, .13, -.05, -.4, .14, .6], mx: [.9, .9, .2, .32, .66, .84, .95], my: [-.3, -.3, -.3, .42, .64, .1, -.3], star: [0, 0, .06, .5, 1, .1, 0], mist: [.2, .25, .2, .45, .25, .8, .7], rain: [0, 0, 0, 0, 0, 0, 1] },
-  { name: 'Deep desert', sets: toRGB(DEEP), sx: [.62, .55, .68, .3, .56], sy: [.62, .4, .1, -.4, .5], mx: [.9, .9, .25, .64, .9], my: [-.3, -.3, -.3, .62, -.3], star: [0, 0, .1, 1, .12], mist: [.75, .95, .5, .4, .6], rain: [0, 0, 0, 0, 0] }
+  { name: 'Deep desert', sets: toRGB(DEEP), sx: [.62, .55, .5, .68, .3, .56], sy: [.62, .4, .62, .1, -.4, .5], mx: [.9, .9, .9, .25, .64, .9], my: [-.3, -.3, -.3, -.3, .62, -.3], star: [0, 0, 0, .1, 1, .12], mist: [.75, .95, .8, .5, .4, .6], rain: [0, 0, 1, 0, 0, 0] }
 ];
 function setWorld(n) {
   const w = WORLDS[G.world = n]; SETS = w.sets; SUNX = w.sx; SUNY = w.sy; MOONX = w.mx; MOONY = w.my; STAR = w.star; MIST = w.mist; RAIN = w.rain;
@@ -1013,6 +1118,7 @@ function paintSky() {                                           // rebuild color
   grad.mist = g(h - 120 * u, h + 170 * u, 0, rgba('low', 0), .55, rgba('low', .8), 1, rgba('low', 0));
   grad.fog = g(V.h * .62, V.h * 1.2, 0, rgba('low', 0), 1, rgba('low', .5));
   grad.storm = g(0, V.h, 0, rgba('sandA', .25), .6, rgba('sandA', .62), 1, rgba('sandA', .35));
+  C.cliff = mix('rock', 'mesa', .62); C.cliffHi = mix('mesa', 'low', .34); C.cliffLo = mix('rock', 'mesa', .25); C.inside = mix('rock', 'dune', .72); C.bone = mix('mesa', 'low', .62); C.boneFar = mix('mesa', 'low', .18); C.boneLo = mix('mesa', 'low', .3);
   C.shade = rgba('sandB', .2); C.groove = rgba('sandB', .55); C.dust = rgba('rim', 1); C.soft = rgba('rim', .13); C.line = rgba('rim', .17); C.soggy = rgba('sandB', .92); C.foam = rgba('low', .95); C.glint = rgba('low', .42); C.water = rgba(G.world ? 'far' : 'mid', G.world ? .92 : .78);
 }
 function stepSky(dt) {
@@ -1137,7 +1243,7 @@ function drawShips(h, u) {
     ctx.globalAlpha = [.9, .7, .5][i]; ctx.fillStyle = C.mesa; ctx.beginPath();     // a long deck with an uneven keel and a leaning tower
     ctx.moveTo(x - 120 * s, y); ctx.lineTo(x - 104 * s, y - 9 * s); ctx.lineTo(x + 30 * s, y - 13 * s); ctx.lineTo(x + 44 * s, y - 42 * s); ctx.lineTo(x + 62 * s, y - 46 * s); ctx.lineTo(x + 70 * s, y - 13 * s); ctx.lineTo(x + 128 * s, y - 6 * s);
     ctx.lineTo(x + 96 * s, y + 9 * s); ctx.lineTo(x + 30 * s, y + 15 * s); ctx.lineTo(x + 8 * s, y + 52 * s); ctx.lineTo(x - 10 * s, y + 18 * s); ctx.lineTo(x - 70 * s, y + 13 * s); ctx.fill();
-    ctx.fillStyle = C.sun; ctx.globalAlpha *= S.p === 4 || S.q === 4 ? .35 : .8; for (let k = 0; k < 5; k++) ctx.fillRect(x + (-84 + k * 22) * s, y - 2 * s, 7 * s, 1.6 * s);
+    ctx.fillStyle = C.sun; ctx.globalAlpha *= S.star > .5 ? .35 : .8; for (let k = 0; k < 5; k++) ctx.fillRect(x + (-84 + k * 22) * s, y - 2 * s, 7 * s, 1.6 * s);
   }
   for (let i = 0; i < 3; i++) {                                 // skiffs cross the sky from behind you
     const L = V.w + 1500, x = ((hash(i, 211) * L + G.time * (58 + i * 17) - cam.x * .03) % L + L) % L - 500, y = h * (.3 + hash(i, 212) * .4) + Math.sin(G.time * .8 + i * 3) * 9, s = (.55 + hash(i, 213) * .4) * u, b = Math.sin(G.time * 1.7 + i) * 3;
@@ -1385,6 +1491,90 @@ function drawGate(o) {                                          // two standing 
   }
   ctx.restore();
 }
+// The cliff you carve along: one big slab rising out of the mist, with a lit top edge, worn layers and little lamps.
+function drawWall(o, x0, x1, bot) {
+  const L = o.x1 - o.x0, h = (k, n) => hash(k, o.seed + n), X = d => o.x0 + d - cam.x, Y = (d, u) => o.y + d * o.k + u - cam.y, n = 9, top = [];
+  for (let k = 0; k <= n; k++) { const d = k / n * L, u = -150 - 62 * h(k, 1) + (k === 0 || k === n ? 52 : 0); top.push([d - (k ? 0 : 34), u], [d + L / n * .62 * (k < n ? 1 : .2), u - 10 * h(k, 2)]); }
+  ctx.fillStyle = C.cliff; ctx.beginPath(); ctx.moveTo(X(-34), Y(-34, 120)); for (const [d, u] of top) ctx.lineTo(X(d), Y(d, u)); ctx.lineTo(X(L + 46), Y(L, 60)); ctx.lineTo(X(L - 20), Y(L, 320)); ctx.lineTo(X(L - 90), bot + 500); ctx.lineTo(X(70), bot + 500); ctx.lineTo(X(20), Y(0, 300)); ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.clip();
+  ctx.fillStyle = C.cliffLo; ctx.globalAlpha = .5; for (let k = 0; k < 8; k++) { const d = (k + .2 + .5 * h(k, 3)) / 8 * L, w = 16 + 26 * h(k, 4), u = 110 + 150 * h(k, 5); ctx.beginPath(); ctx.moveTo(X(d), Y(d, u)); ctx.lineTo(X(d + w * .5), Y(d, u + 190)); ctx.lineTo(X(d + w), bot + 500); ctx.lineTo(X(d - w), bot + 500); ctx.lineTo(X(d - w * .3), Y(d, u + 120)); ctx.fill(); }   // cracks running down
+  ctx.strokeStyle = C.cliffLo; ctx.lineWidth = 3; ctx.globalAlpha = .6; ctx.beginPath();
+  for (const u of [-118, -92, 92, 128, 176, 236]) { ctx.moveTo(X(-40), Y(-40, u)); for (let d = 0; d <= L + 60; d += 70) ctx.lineTo(X(d), Y(d, u + 9 * Math.sin(d / 130 + u))); } ctx.stroke(); ctx.globalAlpha = 1;
+  ctx.strokeStyle = C.cliffHi; ctx.lineWidth = 11; ctx.lineJoin = 'miter'; ctx.beginPath(); top.forEach(([d, u], i) => i ? ctx.lineTo(X(d), Y(d, u)) : ctx.moveTo(X(d), Y(d, u))); ctx.stroke(); ctx.fillStyle = grad.fog; ctx.fillRect(X(-60), Y(0, 150), L + 160, bot + 500); ctx.restore();
+  for (let d = 70; d < L - 20; d += 118) { const x = X(d), y = Y(d, -76 + 9 * Math.sin(d)); if (x < -30 || x > x1 - cam.x + 30) continue; stamp(glowEmber, x, y, 17, .8); ctx.fillStyle = '#ffe6ad'; dot(x, y, 2.8); }
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 2.4; ctx.lineCap = ctx.lineJoin = 'round'; ctx.beginPath(); let pen = false;               // the line your board leaves
+  for (let i = 0; i < o.n; i++) { if (o.tr[i] > 1e5) { pen = false; continue; } const d = i * 12, x = X(d), y = Y(d, o.tr[i]) + 1; if (pen) ctx.lineTo(x, y); else ctx.moveTo(x, y); pen = true; } ctx.stroke();
+}
+// The singing cave: a mountain with a tunnel cut through it. Each crystal lights up and plays a note as you pass.
+const GEM = [['#ff9a8a', '#ffc4a8'], ['#ffc46a', '#ffe7ae'], ['#d78ad8', '#f5c4ee'], ['#9fdcae', '#d8f7d4']], gemGlow = [glow(255, 130, 110), glow(255, 190, 90), glow(215, 130, 220), glow(140, 225, 160)];
+function drawCave(o, x0, x1) {
+  const a = Math.max(x0 - 60, o.x0), b = Math.min(x1 + 60, o.x1), base = x => heightAt(x) - cam.y, m0 = o.x0 - 150, m1 = o.x1 + 170;
+  const q0 = Math.max(m0, x0 - 60), q1 = Math.min(m1, x1 + 60); if (q1 <= q0) return;
+  const roof = () => { for (let x = q0; x < q1; x += 26) ctx.lineTo(x - cam.x, base(x) - caveRoof(o, x)); ctx.lineTo(q1 - cam.x, base(q1) - caveRoof(o, q1)); };
+  const open = () => { ctx.beginPath(); ctx.moveTo(q0 - cam.x, base(q0) + 30); roof(); for (let x = q1; x > q0; x -= 60) ctx.lineTo(x - cam.x, base(x) + 30); ctx.closePath(); };
+  const g = ctx.createLinearGradient(m0 - cam.x, 0, m1 - cam.x, 0); for (const [t, q] of [[0, 0], [.07, .35], [.24, 1], [.76, 1], [.93, .35], [1, 0]]) g.addColorStop(t, C.inside.replace('rgb', 'rgba').replace(')', ',' + q + ')'));
+  ctx.fillStyle = g; open(); ctx.fill();                        // clear at both mouths, so daylight shows through
+  ctx.fillStyle = C.rock; ctx.beginPath(); ctx.moveTo(q0 - cam.x, base(q0) - caveRoof(o, q0)); roof();    // the rock overhead
+  if (q1 === m1) { ctx.lineTo(m1 - 26 - cam.x, base(m1) - 330); ctx.lineTo(m1 - 90 - cam.x, base(m1) - 410); ctx.lineTo(m1 - 120 - cam.x, base(m1) - 600); } ctx.lineTo(q1 - 260 * (q1 === m1) - cam.x, base(q1) - 1600); ctx.lineTo(q0 + 240 * (q0 === m0) - cam.x, base(q0) - 1600);
+  if (q0 === m0) { ctx.lineTo(m0 + 130 - cam.x, base(m0) - 520); ctx.lineTo(m0 + 84 - cam.x, base(m0) - 400); ctx.lineTo(m0 + 18 - cam.x, base(m0) - 330); } ctx.closePath(); ctx.fill();
+  ctx.save(); ctx.clip(); ctx.strokeStyle = C.cliffLo; ctx.lineJoin = 'round';
+  for (const [u, w, al] of [[0, 9, 1], [58, 3, .5], [84, 3, .35], [170, 4, .4], [290, 3, .3]]) { ctx.lineWidth = w; ctx.globalAlpha = al; ctx.beginPath(); for (let x = q0; x < q1 + 26; x += 26) { const y = base(Math.min(x, q1)) - caveRoof(o, x) * (u < 100 ? 1 : .4) - u - (u ? 16 * noise(x / 140, o.seed + u) : 0) - (u < 100 ? 0 : 110); if (x === q0) ctx.moveTo(x - cam.x, y); else ctx.lineTo(x - cam.x, y); } ctx.stroke(); }
+  ctx.restore(); ctx.globalAlpha = 1; ctx.save(); open(); ctx.clip();
+  ctx.fillStyle = C.rock; ctx.globalAlpha = .28;                // rounded back wall
+  for (let k = Math.floor((a - o.x0) / 170) - 1; k * 170 + o.x0 < b + 170; k++) { const x = o.x0 + k * 170 + 50 * hash(k, o.seed), w = 50 + 40 * hash(k, o.seed + 4); ctx.beginPath(); ctx.moveTo(x - w - cam.x, base(x) + 30); ctx.quadraticCurveTo(x - cam.x, base(x) - 60 - 130 * hash(k, o.seed + 2), x + w - cam.x, base(x) + 30); ctx.fill(); }
+  ctx.globalAlpha = 1;
+  for (let k = 0; k < 17; k++) {
+    const x = o.x0 + 90 + k * 95 + 47; if (x < x0 - 90 || x > x1 + 90) continue; const up = k & 1, c = (k * 7 + o.seed) % 4, y = up ? base(x) - caveRoof(o, x) - 4 : base(x) + 8, d = up ? 1 : -1, L = o.lit[k], z = .85 + .5 * hash(k, o.seed + 7);
+    stamp(gemGlow[c], x - cam.x, y + d * 30 * z, 46 + 58 * L, .28 + .62 * L);
+    for (const [dx, h, w, t] of [[-15, 32, 7, -.34], [13, 40, 8, .26], [0, 62, 10, -.03]]) {
+      ctx.save(); ctx.translate(x + dx * z - cam.x, y); ctx.rotate(t * -d); ctx.scale(z, z * d); ctx.fillStyle = GEM[c][0]; ctx.globalAlpha = .62 + .38 * L; ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(-w, h * .72); ctx.lineTo(0, h); ctx.lineTo(w, h * .72); ctx.lineTo(w, 0); ctx.fill(); ctx.fillStyle = GEM[c][1]; ctx.beginPath(); ctx.moveTo(-w, 0); ctx.lineTo(-w, h * .72); ctx.lineTo(0, h); ctx.lineTo(-w * .1, h * .66); ctx.lineTo(-w * .1, 0); ctx.fill(); ctx.restore();
+    }
+  }
+  ctx.restore(); ctx.globalAlpha = 1;
+}
+// Bones of something enormous. part 0 goes behind you (spine, skull, far ribs), part 1 in front (near ribs).
+function drawBones(o, part) {
+  const f = o.f, L = o.x1 - o.x0, X = x => x - cam.x, sp = x => wireY(f, clamp(x, o.x0, o.x1 - 1)) - cam.y; ctx.lineCap = ctx.lineJoin = 'round';
+  ctx.strokeStyle = part ? C.bone : C.boneFar;
+  for (let k = 0; k < 9; k++) {                                 // ribs: thick at the spine, curving down into the sand
+    const x = o.x0 + L * (.24 + k * .065) + (part ? 0 : 30), y = sp(x) + 9, g = heightAt(x) - cam.y + 14, h = g - y, w = (part ? 1 : .55) * (30 + h * .24), snap = part && (k === 2 || k === 6) ? .5 : 1;
+    ctx.lineWidth = part ? 9 : 6.5; ctx.beginPath(); ctx.moveTo(X(x), y); const px = t => X(x) + w * 2 * t * (1 - t) * 1.9 - 14 * t * t, py = t => y + h * t; for (let t = .1; t <= snap + .01; t += .1) ctx.lineTo(px(t), py(t)); ctx.stroke();
+  }
+  if (part) return;
+  const hx = X(o.x1) + 20, hy = sp(o.x1 - 2) - 16;               // long-beaked skull resting on the sand
+  ctx.save(); ctx.translate(hx, hy); ctx.rotate(Math.atan(f.drop) + .05); ctx.fillStyle = C.boneLo; ctx.beginPath(); ctx.moveTo(4, 6); ctx.quadraticCurveTo(70, 34, 196, 16); ctx.lineTo(190, 8); ctx.quadraticCurveTo(90, 12, 20, -6); ctx.fill();
+  ctx.fillStyle = C.bone; ctx.beginPath(); ctx.moveTo(-26, 2); ctx.bezierCurveTo(-20, -44, 18, -66, 52, -50); ctx.quadraticCurveTo(66, -74, 92, -80); ctx.quadraticCurveTo(84, -56, 92, -38); ctx.quadraticCurveTo(160, -22, 214, 10); ctx.quadraticCurveTo(120, 6, 62, 4); ctx.quadraticCurveTo(20, 14, -26, 2); ctx.fill();
+  ctx.fillStyle = C.rock; ctx.beginPath(); ctx.ellipse(38, -26, 15, 12, .3, 0, TAU); ctx.ellipse(112, -14, 13, 4, .3, 0, TAU); ctx.fill(); stamp(glowEmber, 38, -26, 16, .5 + .3 * Math.sin(G.time * 1.7)); ctx.restore();
+  ctx.strokeStyle = C.bone; ctx.lineWidth = 9; ctx.beginPath(); for (let x = o.x0; x <= o.x1; x += 30) { if (x === o.x0) ctx.moveTo(X(x), sp(x) + 7); else ctx.lineTo(X(x), sp(x) + 7); } ctx.stroke();
+  ctx.fillStyle = C.bone; ctx.beginPath();                      // vertebrae: small knobs along the spine
+  for (let x = o.x0 + 16; x < o.x1; x += 29) { const u = (x - o.x0) / L, h = 6 + 9 * Math.sin(u * PI), y = sp(x) + 5; ctx.moveTo(X(x) - 8, y); ctx.lineTo(X(x) - 5, y + h); ctx.lineTo(X(x) + 7, y + h); ctx.lineTo(X(x) + 9, y); } ctx.fill();
+  ctx.strokeStyle = C.rim; ctx.lineWidth = 2; ctx.beginPath(); for (let x = o.x0; x <= o.x1; x += 30) { if (x === o.x0) ctx.moveTo(X(x), sp(x) + 2); else ctx.lineTo(X(x), sp(x) + 2); } ctx.stroke();
+}
+const jellyGlow = glow(255, 170, 150);
+function drawJelly(o) {                                         // a soft glowing bell with ribbons drifting behind it
+  const x = o.x - cam.x, y = jellyY(o) - cam.y, r = o.r, sq = o.hit > 0 ? Math.sin(o.hit * PI) * .26 : Math.sin(G.time * 2.2 + o.x) * .05, t = G.time;
+  stamp(jellyGlow, x, y, r * (2 + o.hit), .5 + .4 * o.hit); ctx.save(); ctx.translate(x, y); ctx.lineCap = 'round'; ctx.strokeStyle = '#ffc9b4';
+  for (let k = -3; k <= 3; k++) { const L = r * (1.5 - Math.abs(k) * .18), b = k * r * .22; ctx.globalAlpha = .62 - Math.abs(k) * .09; ctx.lineWidth = 2.8 - Math.abs(k) * .45; ctx.beginPath(); ctx.moveTo(b, r * .1); ctx.bezierCurveTo(b + Math.sin(t * 2 + k) * 8 - 6, L * .4, b + Math.sin(t * 2 + k + 1.3) * 11 - 12, L * .7, b + Math.sin(t * 2 + k + 2.4) * 13 - 18, L); ctx.stroke(); }
+  ctx.scale(1 + sq * .6, 1 - sq); ctx.globalAlpha = .9; ctx.fillStyle = '#f08a78'; ctx.beginPath(); ctx.moveTo(-r, r * .12); ctx.bezierCurveTo(-r * .98, -r * 1.02, r * .98, -r * 1.02, r, r * .12); for (let k = 3; k >= -3; k--) ctx.quadraticCurveTo((k + .5) * r * .286, r * .34, k * r * .286 - r * .143, r * .12); ctx.closePath(); ctx.fill();
+  ctx.globalAlpha = .75; ctx.fillStyle = '#ffc39a'; ctx.beginPath(); ctx.ellipse(r * .18, -r * .34, r * .6, r * .32, .2, 0, TAU); ctx.fill(); ctx.globalAlpha = .9; ctx.fillStyle = '#fff0d2'; ctx.beginPath(); ctx.ellipse(r * .3, -r * .44, r * .26, r * .11, .3, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fff0d2'; for (let k = -2; k <= 2; k++) dot(k * r * .34, -r * .02 - (2 - Math.abs(k)) * r * .05, r * .055); ctx.restore(); ctx.globalAlpha = 1;
+}
+function drawRing(o) {                                          // the prize in the middle: a small turning sun
+  if (o.got >= 2) return; const x = o.x - cam.x, y = o.y - cam.y;
+  if (o.got) { const t = o.got - 1; ctx.strokeStyle = '#ffe3a0'; ctx.globalAlpha = 1 - t; ctx.lineWidth = 6 * (1 - t) + 1; ctx.beginPath(); ctx.arc(x, y, RINGR * (1 + t * 1.1), 0, TAU); ctx.stroke(); ctx.globalAlpha = 1; return; }
+  const p = 1 + .08 * Math.sin(G.time * 4); stamp(glowEmber, x, y, 52 * p, .95); ctx.save(); ctx.translate(x, y); ctx.rotate(G.time * .9); ctx.fillStyle = '#ffd486'; ctx.beginPath();
+  for (let k = 0; k < 16; k++) { const a = k / 16 * TAU, q = (k & 1 ? 9 : 18) * p; if (k) ctx.lineTo(Math.cos(a) * q, Math.sin(a) * q); else ctx.moveTo(q, 0); } ctx.fill(); ctx.fillStyle = '#fff6da'; dot(0, 0, 7.5); ctx.restore();
+}
+function drawStar(o) {                                          // falling star with a long tail
+  const t = o.t / .9, X = o.x + (1 - t) * 420 - cam.x, Y = o.y - (1 - t) * 620 - cam.y; ctx.lineCap = 'round';
+  for (let k = 0; k < 3; k++) { ctx.strokeStyle = ['#ffb85e', '#ffe0a0', '#fff8e6'][k]; ctx.globalAlpha = [.28, .5, .95][k]; ctx.lineWidth = [7, 4, 2][k]; const L = [1, .62, .3][k] * 150; ctx.beginPath(); ctx.moveTo(X, Y); ctx.lineTo(X + L * .56, Y - L * .83); ctx.stroke(); }
+  ctx.globalAlpha = 1; stamp(glowEmber, X, Y, 26, .95); ctx.fillStyle = '#fff8e6'; dot(X, Y, 3.6); const g = Math.max(0, t - .35); stamp(glowEmber, o.x - cam.x, heightAt(o.x) - cam.y, 30 * g, g * .6);   // a glow on the sand where it will land
+}
+function drawTumble(o) {                                        // a ball of loops
+  ctx.save(); ctx.translate(o.x - cam.x, o.y - o.r - cam.y); ctx.rotate(o.a); ctx.strokeStyle = C.rock; ctx.lineWidth = 2.2; ctx.beginPath();
+  for (let k = 0; k < 9; k++) { const a = k / 9 * TAU + hash(k, o.seed), q = o.r * (.38 + .2 * hash(k, o.seed + 3)), d = o.r - q; ctx.moveTo(Math.cos(a) * d + q, Math.sin(a) * d); ctx.arc(Math.cos(a) * d, Math.sin(a) * d, q, 0, TAU); }
+  ctx.stroke(); ctx.globalAlpha = .3; ctx.fillStyle = C.rock; dot(0, 0, o.r * .8); ctx.globalAlpha = 1; ctx.restore();
+}
 function drawBell(o) {                                          // a tall timber frame with a bronze bell
   ctx.save(); ctx.translate(o.x - cam.x, o.y - cam.y); ctx.rotate(o.a); ctx.strokeStyle = ctx.fillStyle = C.rock; ctx.lineCap = 'round';
   ctx.lineWidth = 9; ctx.beginPath(); ctx.moveTo(-66, 12); ctx.lineTo(-52, -196); ctx.moveTo(66, 12); ctx.lineTo(52, -196); ctx.stroke();
@@ -1490,6 +1680,11 @@ function drawCanyons(x0, x1, bot) {
   for (const c of canyons) {
     if (!c.on || c.g1 < x0 - 60 || c.g0 > x1 + 60) continue;
     const a = c.g0 - cam.x, b = c.g1 - cam.x, ya = c.y0 - cam.y, yb = c.y1 - cam.y, w = b - a;
+    if (c.deep) {                                               // the wide ones: far towers of rock standing in mist
+      const at = t => lerp(ya, yb, t); ctx.fillStyle = grad.wall; ctx.globalAlpha = .55; ctx.beginPath(); ctx.moveTo(a - 30, bot + 400); ctx.lineTo(a - 30, ya + 90);
+      for (let k = 0; k <= 14; k++) { const t = k / 14, d = k === 0 || k === 14 ? 95 : 70 + 190 * hash(k, c.g0 % 97 | 0) + (k % 3 === 1 ? 0 : 70), w2 = w / 36; ctx.lineTo(a + w * t - w2, at(t) + d); ctx.lineTo(a + w * t + w2, at(t) + d + 14); }
+      ctx.lineTo(b + 30, bot + 400); ctx.fill(); ctx.globalAlpha = 1; ctx.fillStyle = grad.fog; ctx.fill(); continue;
+    }
     ctx.fillStyle = grad.wall; ctx.beginPath(); ctx.moveTo(a - 30, bot); ctx.lineTo(a - 30, ya + 90);  // back wall of the canyon
     ctx.lineTo(a + w * .16, ya + 96); ctx.lineTo(a + w * .24, ya + 168); ctx.lineTo(a + w * .5, ya + 205); ctx.lineTo(a + w * .74, yb + 172); ctx.lineTo(a + w * .84, yb + 104); ctx.lineTo(b + 30, yb + 92); ctx.lineTo(b + 30, bot); ctx.fill();
     ctx.fillStyle = grad.fog; ctx.fill();   // mist in the depths
@@ -1514,7 +1709,9 @@ const balloonY = o => o.y + Math.sin(G.time * 1.1 + o.x) * 5 + (o.hit > 0 ? Math
 const CLOTH = [['#d9543f', '#f6c667'], ['#1f7a86', '#f4e3bf'], ['#8c3a6b', '#f29a5c']];
 function drawOrb(o) {                                           // deep desert: a tethered bronze lantern
   const x = o.x - cam.x, y = balloonY(o) - cam.y, sq = o.hit > 0 ? Math.sin(o.hit * PI) * .1 : 0, r = o.r;
-  ctx.save(); ctx.translate(x, y); ctx.scale(1 + sq, 1 - sq); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * .25, r * .9); ctx.lineTo(-r * .08, r * 6); ctx.moveTo(r * .25, r * .9); ctx.lineTo(r * .08, r * 6); ctx.stroke();
+  ctx.save(); ctx.translate(x, y); ctx.scale(1 + sq, 1 - sq); ctx.strokeStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath();
+  if (o.moor) { for (const q of [-1, -.35, .35, 1]) { ctx.moveTo(q * r * .8, r * .55); ctx.lineTo(q * r * .34, r * 2.42); } ctx.stroke(); ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(-r * .46, r * 2.4); ctx.lineTo(r * .46, r * 2.4); ctx.lineTo(r * .3, r * 2.78); ctx.lineTo(-r * .3, r * 2.78); ctx.fill(); for (const q of [-.2, 0, .2]) { stamp(glowEmber, q * r, r * 2.57, 12, .9); ctx.fillStyle = '#ffdf9e'; dot(q * r, r * 2.57, 2.6); } }
+  else { ctx.moveTo(-r * .25, r * .9); ctx.lineTo(-r * .08, r * 6); ctx.moveTo(r * .25, r * .9); ctx.lineTo(r * .08, r * 6); ctx.stroke(); }
   ctx.fillStyle = '#3a2419'; dot(0, 0, r); ctx.save(); ctx.beginPath(); ctx.arc(0, 0, r, 0, TAU); ctx.clip(); ctx.fillStyle = '#7d5232'; dot(r * .3, -r * .26, r * .98); ctx.fillStyle = '#b07a48'; dot(r * .56, -r * .5, r * .72);
   ctx.fillStyle = '#2a1810'; for (let k = -2; k <= 2; k++) { ctx.beginPath(); ctx.ellipse(0, k * r * .4 - r * .08, r * 1.05, r * .035, 0, 0, TAU); ctx.fill(); } ctx.restore();
   const g = .75 + .2 * Math.sin(G.time * 3 + o.x); for (let k = -2; k <= 2; k++) { const X = k * r * .34, q = r * .1 * (1 - Math.abs(k) * .16); stamp(glowEmber, X, r * .12, q * 3.4, g); ctx.fillStyle = '#ffdf9e'; ctx.beginPath(); ctx.ellipse(X, r * .12, q * .55, q * 1.2, 0, 0, TAU); ctx.fill(); }
@@ -1527,14 +1724,17 @@ function drawBalloon(o) {
   const skin = w => { ctx.moveTo(0, -r); ctx.bezierCurveTo(w * 1.32, -r, w * 1.28, r * .42, w * .2, r * 1.22); ctx.lineTo(-w * .2, r * 1.22); ctx.bezierCurveTo(-w * 1.28, r * .42, -w * 1.32, -r, 0, -r); };
   for (let k = 0; k < 4; k++) { ctx.fillStyle = c[k & 1]; ctx.beginPath(); skin(r * [1, .74, .46, .17][k]); ctx.fill(); }
   ctx.globalAlpha = .34; ctx.fillStyle = C.ink; ctx.beginPath(); ctx.moveTo(0, -r); ctx.bezierCurveTo(-r * 1.32, -r, -r * 1.28, r * .42, -r * .2, r * 1.22); ctx.lineTo(r * .05, r * 1.22); ctx.bezierCurveTo(-r * .55, r * .4, -r * .62, -r * .6, 0, -r); ctx.fill(); ctx.globalAlpha = 1;
-  ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(-r * .2, r * 1.22); ctx.lineTo(-r * .15, r * 1.55); ctx.moveTo(r * .2, r * 1.22); ctx.lineTo(r * .15, r * 1.55); ctx.stroke();
-  ctx.fillRect(-r * .19, r * 1.53, r * .38, r * .28); stamp(glowEmber, 0, r * 1.3, r * (.62 + .1 * Math.sin(G.time * 11 + o.x)), .85); ctx.restore();
+  ctx.strokeStyle = ctx.fillStyle = C.ink; ctx.lineWidth = 2; ctx.beginPath(); if (o.moor) {                // the big ones carry a wide basket on long ropes, with two bands stitched around the cloth
+    for (const q of [-1, -.4, .4, 1]) { ctx.moveTo(q * r * .5, r * .86); ctx.lineTo(q * r * .3, r * 2.45); } ctx.stroke(); ctx.fillRect(-r * .36, r * 2.42, r * .72, r * .34); ctx.fillRect(-r * .41, r * 2.38, r * .82, r * .07);
+    ctx.globalAlpha = .5; ctx.lineWidth = r * .035; ctx.beginPath(); ctx.moveTo(-r * .95, -r * .2); ctx.quadraticCurveTo(0, r * .06, r * .95, -r * .2); ctx.moveTo(-r * .9, -r * .08); ctx.quadraticCurveTo(0, r * .18, r * .9, -r * .08); ctx.stroke(); ctx.globalAlpha = 1;
+  } else { ctx.moveTo(-r * .2, r * 1.22); ctx.lineTo(-r * .15, r * 1.55); ctx.moveTo(r * .2, r * 1.22); ctx.lineTo(r * .15, r * 1.55); ctx.stroke();
+  ctx.fillRect(-r * .19, r * 1.53, r * .38, r * .28); } stamp(glowEmber, 0, r * 1.3, r * (.62 + .1 * Math.sin(G.time * 11 + o.x)), .85); ctx.restore();
 }
 const FLAGC = ['#e4573d', '#f7c55b', '#2b8c94', '#f3ead6'], FLAGD = ['#a8392a', '#e6d3ad', '#5a3626', '#cf8a3f'];
 function drawFlags(f, x0, x1) {
   ctx.strokeStyle = C.ink; ctx.lineCap = 'round';
   ctx.lineWidth = 4; ctx.beginPath();
-  for (let i = 0; i <= f.n; i++) { const x = f.x + i * f.len, y = f.y + f.drop * i * f.len; if (x < x0 - 20 || x > x1 + 20) continue; ctx.moveTo(x - cam.x, y - cam.y - 10); ctx.lineTo(x - cam.x, heightAt(x) - cam.y + 6); }
+  if (f.pole) for (let i = 0; i <= (f.pole === 1 ? 0 : f.n); i++) { const x = f.x + i * f.len - (f.pole === 1 ? 34 : 0), y = f.y + f.drop * i * f.len; if (x < x0 - 20 || x > x1 + 20) continue; ctx.moveTo(x - cam.x, y - cam.y - 10); ctx.lineTo(x - cam.x, heightAt(x) - cam.y + 6); }
   ctx.stroke();
   const a = Math.max(0, Math.floor((x0 - f.x) / 12)), b = Math.min(f.len * f.n / 12, Math.ceil((x1 - f.x) / 12));
   ctx.lineWidth = 2; ctx.beginPath();
@@ -1680,6 +1880,9 @@ function draw() {
   for (const f of flags) if (f.on && f.sag && f.x < x1 && f.x + f.len * f.n > x0) drawFlags(f, x0, x1);
   ctx.fillStyle = ctx.strokeStyle = C.rock; ctx.lineCap = 'round';
   if (G.world) drawDeepProps(x0, x1); else for (const p of props) if (p.on && p.x > x0 - 130 && p.x < x1 + 130) { const x = p.x - cam.x, y = p.y - cam.y, b = Math.sin(G.time * 2 + p.x) * 2 - 2; if (p.k === 0) cactus(x, y, p.s * .8, b * .4); else if (p.k === 3 || p.k === 6) palm(x, y, p.s * 1.25, p.k === 3 ? 15 : -12); else if (p.k === 4) acacia(x, y, p.s * 1.1); else grass(x, y, p.s * (p.k === 1 ? 1 : .7), 7, b); ctx.lineCap = 'round'; }
+  for (const o of walls) if (o.on && o.x1 > x0 - 200 && o.x0 < x1 + 200) drawWall(o, x0, x1, bot);
+  for (const o of caves) if (o.on && o.x1 > x0 - 500 && o.x0 < x1 + 500) drawCave(o, x0, x1);
+  for (const o of bones) if (o.on && o.x1 > x0 - 400 && o.x0 < x1 + 200) drawBones(o, 0);
   drawWinds(x0, x1); drawQuiet(x0, x1); for (const o of gates) if (o.on && o.x > x0 - 140 && o.x < x1 + 140) drawGate(o);
   for (const o of bells) if (o.on && o.x > x0 - 160 && o.x < x1 + 160) drawBell(o);
   for (const o of halls) if (o.on && o.x1 > x0 - 200 && o.x0 < x1 + 200) drawHall(o, 0);
@@ -1687,11 +1890,16 @@ function draw() {
   for (const o of rays) if (o.on && o.t >= 0) drawRay(o);
   for (const o of balloons) if (o.on && o.x > x0 - 220 && o.x < x1 + 220) drawBalloon(o);
   for (const o of rocks) if (o.on && o.x > x0 - 40 && o.x < x1 + 40) drawRock(o);
+  for (const o of jellies) if (o.on && o.x > x0 - 90 && o.x < x1 + 90) drawJelly(o);
   drawWater(x0, x1); drawTerrain(x0, x1, bot);
+  for (const o of tumbles) if (o.on && o.x > x0 - 30 && o.x < x1 + 30) drawTumble(o);
+  for (const o of rings) if (o.on && o.x > x0 - 90 && o.x < x1 + 90) drawRing(o);
+  for (const o of stars) if (o.on) drawStar(o);
   for (const c of canyons) if (c.on && c.bridge && c.g1 > x0 && c.g0 < x1) drawBridge(c);
   for (const o of coins) if (o.on && o.x > x0 && o.x < x1) { const x = o.x - cam.x, y = o.y - cam.y + Math.sin(G.time * 3 + o.x * .03) * 2.5; stamp(glowEmber, x, y, 17, .7); ctx.fillStyle = '#fff0c2'; ctx.beginPath(); ctx.moveTo(x, y - 6.5); ctx.lineTo(x + 4.6, y); ctx.lineTo(x, y + 6.5); ctx.lineTo(x - 4.6, y); ctx.fill(); }
   drawParticles(); drawScarf(); drawRider(); drawSoft(x0, x1);
   for (const o of halls) if (o.on && o.x1 > x0 - 200 && o.x0 < x1 + 200) drawHall(o, 1);
+  for (const o of bones) if (o.on && o.x1 > x0 - 400 && o.x0 < x1 + 200) drawBones(o, 1);
   for (const o of striders) if (o.on && o.x > x0 - 320 && o.x < x1 + 320) drawStrider(o, 1);
   ctx.setTransform(k, 0, 0, k, 0, 0); (G.world ? drawFrontDeep : drawFront)(); drawStorm();
   // trick names go on last so nothing covers them
@@ -1717,6 +1925,18 @@ function stepLife(dt) {
     if (o.t < 0) { if (R.x > o.x - 400 && R.x < o.x + 500) { o.t = 0; Snd.thud(.14, 300, .5); Snd.note(1, .05, 1.6, .1, true); } else continue; }
     const was = o.t; o.t += dt; if (o.t > RAY_TIME) { o.on = false; continue; }
     rayAt(o); if (was < .32 || o.t > RAY_TIME - .3) for (let k = 0; k < 2; k++) puff(o.px + rand(-34, 34), heightAt(o.px) - 2, rand(60, 300), rand(-150, -20), rand(.5, 1), rand(3, 7), 0);
+  }
+  for (const o of jellies) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2);
+  for (const o of caves) if (o.on) for (let k = 0; k < 17; k++) if (o.lit[k] > .35) o.lit[k] = Math.max(.35, o.lit[k] - dt * .5);
+  for (const o of rings) if (o.got > 0 && o.got < 2) o.got += dt * 1.6;
+  for (const o of showers) if (o.on && R.x > o.x0 && R.x < o.x1 && (o.t -= dt) < 0) { o.t = rand(.16, .34); const q = take(stars); q.x = R.x + Math.max(320, R.vx * .9) + rand(0, 420); q.y = heightAt(q.x) - rand(24, 78); q.t = 0; }
+  for (const o of stars) if (o.on && (o.t += dt) > .9) {          // a star has landed: now it is an ember you can collect
+    o.on = false; addCoin(o.x, o.y); burst(6, o.x, o.y, 0, 110, 1, 3); Snd.note(7 + (Math.random() * 5 | 0), .035, 1.1);
+  }
+  for (const o of tumbles) if (o.on) {                            // they bounce along toward you
+    if (!o.go) { if (o.x - R.x < 950) o.go = true; else continue; }
+    o.x -= 150 * dt; o.a -= 150 / o.r * dt; o.vy += 520 * dt; o.y += o.vy * dt; const h = heightAt(o.x); if (o.y > h) { o.y = h; o.vy = -rand(40, 100); puff(o.x, h - 2, rand(-60, 20), rand(-40, -8), .5, 3, 0); }
+    if (o.x < R.x - 900) o.on = false;
   }
   for (const o of striders) if (o.on) {
     if (Math.abs(o.x - R.x) > 2600) continue;
@@ -1754,11 +1974,11 @@ function update(dt) {
   growTerrain(R.x + 4400);
   if (G.chain > 0) { if (R.ground) G.chainT -= dt; if (G.chainT <= 0) { Snd.note(5, .06, .8); bank(); } }
   G.coinT -= dt; G.shake = Math.max(0, G.shake - dt * 22);
-  const e = Math.min(1, 10 * dt), spinning = !R.ground && !R.wire && Math.abs(R.spin) > 3;
+  const e = Math.min(1, 10 * dt), spinning = !R.ground && !R.wire && !R.wall && Math.abs(R.spin) > 3;
   // Knees work like a spring: landings compress it, then it settles.
   R.bend += (((R.ground ? clamp(.35 + (R.v - 350) / 600, .35, .95) : .3) - R.crouch) * 150 - R.bend * 17) * dt; R.crouch = clamp(R.crouch + R.bend * dt, -.35, 1.15);
   // The rider you see turns toward the real angle instead of snapping to it when landing.
-  R.show += wrapA(R.ang - R.show) * Math.min(1, (R.ground || R.wire ? 18 : 38) * dt);
+  R.show += wrapA(R.ang - R.show) * Math.min(1, (R.ground || R.wire || R.wall ? 18 : 38) * dt);
   R.tuck += ((spinning ? 1 : 0) - R.tuck) * e; R.wing += ((R.glide ? 1 : 0) - R.wing) * e;
   for (let i = 0; i < PN; i++) if (pT[i] > 0) { pT[i] -= dt; pVY[i] += (pK[i] === 3 ? -4 : pK[i] === 2 ? 900 : pK[i] === 1 ? 160 : 420) * dt; pX[i] += pVX[i] * dt; pY[i] += pVY[i] * dt; }
   for (const o of balloons) if (o.hit > 0) o.hit = Math.max(0, o.hit - dt * 2.4);
@@ -1768,7 +1988,7 @@ function update(dt) {
   R.lit = left > R.lit ? Math.min(left, R.lit + dt * 7) : left;              // lights up fast, then burns down exactly with the timer
   if (left > 0 && !R.dead && Math.random() < dt * 26) { const i = Math.min(SN - 1, Math.round(R.lit * (SN - 1))); puff(dX[i], dY[i], R.vx * .35 + rand(-30, 30), rand(-60, 10), .45, 2.4, 1); }
   smoothScarf(); stepCamera(dt); stepSky(dt); if (G.state !== 'over') stepBeast(dt);
-  Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), R.ground && !R.dead && cellAt(R.x) !== 3, Math.max(S.storm, S.rain * .45), G.state !== 'over', R.ground && !R.dead && cellAt(R.x) === 3);
+  Snd.follow(dt, R.dead ? 0 : Math.hypot(R.vx, R.vy), ((R.ground && cellAt(R.x) !== 3) || !!R.wall) && !R.dead, Math.max(S.storm, S.rain * .45), G.state !== 'over', R.ground && !R.dead && cellAt(R.x) === 3);
   if (R.dead && G.state === 'play' && R.deadT > 1.25) gameOver();
   if (G.state === 'play') hud(dt);
   if (G.state === 'over' && G.count < 1) { G.count = calm ? 1 : Math.min(1, G.count + dt * 1.6); put('oDist', Math.round(G.final * (1 - Math.pow(1 - G.count, 3))).toLocaleString('en-US')); }  // count up
@@ -1785,13 +2005,6 @@ function hud(dt) {
   if ((hudT -= dt) > 0) return; hudT = .1;
   const m = meters();
   if (m > 12) hint('Tap to jump', 'jump'); if (m > 110) hint('Hold in the air to backflip', 'flip'); if (G.zen ? m > 210 : G.glideReady) hint('Swipe down in the air to glide', 'glide');
-  for (const o of gates) if (o.on && o.x - R.x > 0 && o.x - R.x < 950) hint('Stone gate: stay low, don\'t jump', 'gate');
-  if (cellAt(R.x + 620) === 4) hint('Soft sand slows you down. Jump it', 'soft');
-  for (const o of winds) if (o.on && o.x - R.x > 0 && o.x - R.x < 800) hint('Rising wind will carry you', 'wind');
-  for (const o of bells) if (o.on && o.x - R.x > 0 && o.x - R.x < 900) hint('Jump up to ring the bells', 'bell');
-  for (const o of rays) if (o.on && o.t < 0 && o.x - R.x > 0 && o.x - R.x < 900) hint('Sand rays are friendly. Land on one!', 'ray');
-  for (const o of halls) if (o.on && o.x0 - R.x > 0 && o.x0 - R.x < 1000) hint('Temple ahead: stay low, or glide onto the roof', 'hall');
-  if (seen.steps !== true) for (const c of canyons) if (c.on && !c.bridge && c.g1 - c.g0 > 1000 && c.g0 - R.x > 0 && c.g0 - R.x < 900) hint('Giant steps: just ride off the edge', 'steps');
   if (G.zen) return;
   put('distN', String(m)); put('score', (G.tricks + G.chain * G.mult).toLocaleString('en-US') + ' points');
   cls('combo', 'on', G.chain > 0); if (G.chain > 0) put('combo', G.chain.toLocaleString('en-US') + ' × ' + G.mult);
@@ -1800,16 +2013,16 @@ function hud(dt) {
 }
 function show(name) { for (const id of ['hud', 'menu', 'pause', 'over']) cls(id, 'on', id === name || (id === 'hud' && name === 'pause')); }
 function newWorld() {                                           // fresh dunes, rider at the top
-  clearMsg(); clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; lastRare = 0; rareBag = []; met = 0; lastQuiet = 0; lastType = 0; G.quiet = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
+  clearMsg(); clearPools(); seed = 1 + Math.random() * 9000 | 0; segCount = 0; lastBig = 0; lastRare = 0; used = []; lastQuiet = 0; lastType = 0; G.quiet = 0; genZen = G.zen || G.state === 'menu'; startX = 1500;
   cell.fill(0); carve.fill(0); S.stormOn = S.storm = 0; S.stormT = G.world ? rand(16, 28) : rand(35, 60);
   seg.type = PLAIN; seg.xa = 0; seg.xb = 0; genI = 0; pBase = 0;
   hgt.fill(dune(0)); slp.fill(0); nextSegment(0); segCount = 1; growTerrain(6000);
-  Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, glide: false, dead: false, place: '', gap: false, links: 0, boost: 0, lit: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
+  Object.assign(R, { x: 1500, v: 380, ang: 0, spin: 0, turned: 0, ground: true, wire: null, wall: null, wallT: 0, wu: 0, wv: 0, glide: false, dead: false, place: '', gap: false, links: 0, boost: 0, lit: 0, air: 0, push: 0, bend: 0, crouch: .3, tuck: 0, wing: 0, coyote: 0, deadT: 0 });
   R.y = heightAt(R.x); R.ang = R.show = Math.atan(slopeAt(R.x)); G.shake = 0; S.slow = 1; G.mult = 1; resetScarf(); stepCamera(0, true);
 }
 function beginStats() {
   Object.assign(G, { state: 'play', x0: R.x, coins: 0, coinRun: 0, tricks: 0, chain: 0, mult: 1, chainT: 0, bestMult: 1, charge: G.zen ? 1 : 0, glideReady: G.zen });
-  genZen = G.zen; startX = R.x; segCount = Math.max(segCount, 5); met = 0; rareBag = []; I.down = false; I.lastTap = -9;
+  genZen = G.zen; startX = R.x; segCount = Math.max(segCount, 5); used = []; I.down = false; I.lastTap = -9;
   document.body.classList.toggle('zen', G.zen); hintT = 0; cls('hint', 'on', false); hudT = 0; show('hud');
 }
 const startRun = () => { if (G.state === 'menu') beginStats(); };  // the start screen flows straight into the ride
@@ -1824,9 +2037,9 @@ function gameOver() {
 }
 function pause() { if (G.state !== 'play') return; G.state = 'pause'; $('fps').textContent = 'Running at ' + Math.round(1000 / pace) + ' frames per second'; release(); show('pause'); Snd.follow(0, 0, false, 0, false); if (Snd.ctx) Snd.ctx.suspend(); }
 function resume() { if (G.state !== 'pause') return; G.state = 'play'; show('hud'); Snd.unlock(); wake(); }
-function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, world: G.world, snd: Snd.on, buzz: Hap.on })); } catch (e) {} }
+function save() { try { localStorage.setItem('dunewake', JSON.stringify({ best: G.best, zen: G.zen, world: G.world, snd: Snd.on, buzz: Hap.on, met: G.met })); } catch (e) {} }
 function menuText() { put('bestM', G.best ? 'Longest ride ' + G.best.toLocaleString('en-US') + ' m' : ''); el.zenB.setAttribute('aria-checked', G.zen); put('worldB', 'World: ' + WORLDS[G.world].name); put('soundB', Snd.on ? 'Sound on' : 'Sound off'); put('buzzB', Hap.on ? 'Vibration on' : 'Vibration off'); el.buzzB.style.display = Hap.can() ? '' : 'none'; }
-try { const s = JSON.parse(localStorage.getItem('dunewake') || '{}'); G.best = +s.best || 0; G.zen = !!s.zen; G.world = s.world === 0 ? 0 : 1; Snd.on = s.snd !== false; Hap.on = s.buzz !== false; } catch (e) {}
+try { const s = JSON.parse(localStorage.getItem('dunewake') || '{}'); G.best = +s.best || 0; G.zen = !!s.zen; G.met = s.met || {}; G.world = s.world === 0 ? 0 : 1; Snd.on = s.snd !== false; Hap.on = s.buzz !== false; } catch (e) {}
 
 $('pauseB').onclick = pause; $('resumeB').onclick = resume; $('homeB').onclick = home; $('home2B').onclick = e => { e.stopPropagation(); home(); }; $('againB').onclick = again;
 el.over.addEventListener('click', e => { if (G.state === 'over' && !e.target.closest('button')) again(); });
